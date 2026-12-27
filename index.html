@@ -79,7 +79,7 @@ dialog::backdrop{background:#000c;backdrop-filter:blur(8px)}
 <section>
   <div class="card"><div id="clock">--:--</div><small id="date"></small></div>
   <div class="card" id="speedBox"><div id="gauge"><svg viewBox="0 0 200 180" aria-hidden="true"><path stroke="#242424" pathLength="100" d="M43 157A80 80 0 1 1 157 157"/><path id="arc" pathLength="100" d="M43 157A80 80 0 1 1 157 157"/></svg><div id="speed">--</div></div><small>km/h</small><small id="gps">GPS bekleniyor</small></div>
-  <button id="park">Park yerini kaydet</button>
+  <div class="row"><button id="park">Park et</button><button id="sos">Acil</button></div>
   <small id="wake">Ekran kilidi: bekliyor</small>
 </section>
 <section>
@@ -337,7 +337,7 @@ function alerts(){
     if(N(S[every])&&Date.now()-S[k]>=N(S[every])*DAY)a.push({id:k,text,ok:()=>{S[k]=Date.now();save();refresh()}});
   return a;
 }
-const warn=btn('',showAlerts);warn.style.cssText='background:var(--t);color:#000';$('park').before(warn);
+const warn=btn('',showAlerts);warn.style.cssText='background:var(--t);color:#000';$('park').parentNode.before(warn);
 let known=null;
 function refresh(){
   const a=alerts();warn.hidden=!a.length;warn.textContent=a.length+' uyarı';
@@ -397,7 +397,7 @@ function costDialog(){
   const cat=el('select',{},...CATS.map(c=>new Option(c))),f=fields([['tl','Tutar (TL)','num'],['date','Tarih','date'],['note','Not']],{date:now.toLocaleDateString('sv')});
   open('Masraflar',
     el('div',{className:'row'},btn('‹ '+(year-1),()=>{year--;costDialog()}),btn((year+1)+' ›',()=>{year++;costDialog()})),
-    card('Bu ay',tl(total(all.filter(x=>inMonth(x,now.getFullYear(),now.getMonth()))))),card(year+' toplamı',tl(total(y))),chart,
+    card('Bu ay',tl(total(all.filter(x=>inMonth(x,now.getFullYear(),now.getMonth()))))),card(year+' toplamı',tl(total(y))),card('Tüketim',usage()),chart,
     ...months.map((v,m)=>v?card(new Date(year,m).toLocaleDateString('tr-TR',{month:'long'}),tl(v)):''),
     el('h3',{textContent:'Türe göre'}),...['Yakıt',...CATS].map(c=>[c,total(y.filter(x=>x.cat===c))]).filter(x=>x[1]).map(([c,v])=>card(c,tl(v))),
     el('h3',{textContent:'Masraf ekle (yakıt için Yakıt ekle)'}),cat,...f.nodes,
@@ -663,6 +663,95 @@ document.head.append(el('style',{textContent:`
 .flat .car{transform:none}.car.old{filter:grayscale(1)}.big .car{width:40px;height:64px;margin:-32px 0 0 -20px}
 .gl .tiles,.gl .me{display:none}.osm{z-index:1}`}));
 applyView();load3D();addEventListener('online',load3D);
+
+/* ---------- Yedek, tüketim, acil durum ---------- */
+for(const[k,v]of Object.entries({limit:'0',drive:'evet',night:'evet'}))if(S[k]===undefined)S[k]=v;
+APP.push(['limit','Hız uyarı sınırı km/h (0: kapalı)','num'],['drive','Sade sürüş modu (evet/hayır)'],['night','Gece karartma (evet/hayır)']);
+function usage(){
+  const f=S.fuel.filter(x=>x.km&&x.lt).sort((a,b)=>a.km-b.km),d=f.length>1?f.at(-1).km-f[0].km:0;
+  if(!d)return'En az 2 kayıtta litre ve KM gerekli';
+  const sum=k=>f.slice(1).reduce((n,x)=>n+x[k],0);
+  return`${(sum('lt')/d*100).toFixed(1)} L/100 km, ${(sum('tl')/d).toFixed(2)} TL/km`;
+}
+async function backup(){
+  const file=new File([JSON.stringify(S)],'egea-yedek.json',{type:'application/json'});
+  if(navigator.canShare?.({files:[file]}))return navigator.share({files:[file]}).catch(()=>{});
+  const a=el('a',{href:URL.createObjectURL(file),download:file.name});document.body.append(a);a.click();a.remove();
+}
+function restore(){
+  const i=el('input',{type:'file',accept:'.json,application/json',onchange:async()=>{
+    try{const d=JSON.parse(await i.files[0].text());if(!Array.isArray(d.fuel))throw 0;S=Object.assign(S,d);save();location.reload()}catch(e){toast('Yedek dosyası okunamadı')}}});
+  open('Yedekten yükle',el('p',{textContent:'Mevcut kayıtların üzerine yazılır.'}),i);
+}
+$('settings').onclick=()=>form('Ayarlar',[...APP,...CAR],btn('Yedek al',backup),btn('Yedekten yükle',restore),btn('Test modunu aç/kapat',()=>{dlg.close();toggleSim()}));
+$('sos').onclick=()=>{
+  const c=pos?.coords,msg=encodeURIComponent('Yardıma ihtiyacım var.'+(c?` Konumum: https://maps.apple.com/?ll=${c.latitude},${c.longitude}&q=Konum`:'')),n=S.phone.replace(/[^\d+]/g,'');
+  open('Acil durum',link('112’yi ara','tel:112'),...(n?[link('Konumumu mesajla gönder',`sms:${n}&body=${msg}`),link('Acil kişimi ara','tel:'+n)]:[el('p',{textContent:'Ayarlar’a acil durum telefonu ekleyin.'})]));
+};
+/* ---------- Yolculuk, mola, hız uyarısı, sürüş modu ---------- */
+const trip={km:0,sec:0,max:0};let driveSec=0,idle=0,over=false,manual=0;
+setInterval(()=>{
+  const v=speed,lim=N(S.limit);
+  if(v>5){if(!sim){trip.sec++;trip.km+=v/3600;trip.max=Math.max(trip.max,v)}idle=0;if(++driveSec%7200===0)say('İki saattir sürüyorsunuz. Güvenli bir yerde mola verin.')}
+  else if(++idle>900)driveSec=0;
+  if(lim&&v>lim&&!over){over=true;say('Hız sınırını aştınız')}else if(v<lim-5)over=false;
+  document.body.classList.toggle('drive',S.drive==='evet'&&v>10&&Date.now()>manual);
+  const h=new Date().getHours();dim.hidden=!(S.night==='evet'&&(h>=19||h<7));
+},1000);
+$('speedBox').onclick=()=>open('Yolculuk',...[['Süre',Math.round(trip.sec/60)+' dk'],['Mesafe',trip.km.toFixed(1)+' km'],['Ortalama',Math.round(trip.sec?trip.km/trip.sec*3600:0)+' km/h'],['En yüksek',Math.round(trip.max)+' km/h']].map(([a,b])=>card(a,b)));
+const dim=el('div',{className:'dim',hidden:true});document.body.append(dim);
+/* ---------- Pusula ve yol uyarıları (OpenStreetMap / Overpass) ---------- */
+const hud=el('button',{type:'button',className:'hud',textContent:'Pusula'}),chip=el('div',{className:'chip',hidden:true});$('map').append(hud,chip);
+let prev=null,compassOn=false,shownHead=0;
+hud.onclick=async()=>{
+  try{if(window.DeviceOrientationEvent?.requestPermission&&await DeviceOrientationEvent.requestPermission()!=='granted')return toast('Pusula izni verilmedi')}catch(e){return}
+  if(!compassOn){compassOn=true;addEventListener('deviceorientation',e=>{if(speed<=3&&e.webkitCompassHeading!=null)head=(e.webkitCompassHeading+(screen.orientation?.angle||0))%360});toast('Pusula açık')}
+};
+const TYPES={kasis:['▲','Kasis'],isik:['🚦','Trafik ışığı'],radar:['📷','Radar'],park:['P','Ücretsiz park']};
+let poi=[],marks=[],at=null,busy=false,warned=new Set();
+const meters=(a,b)=>Math.hypot(a.lat-b.lat,(a.lon-b.lon)*Math.cos(a.lat*Math.PI/180))*111320;
+async function loadPoi(me){
+  if(busy||!navigator.onLine||(at&&(meters(me,at)<400||Date.now()-at.t<30000)))return;
+  busy=true;at={...me,t:Date.now()};const a=`(around:900,${me.lat},${me.lon})`;
+  try{
+    const r=await fetch('https://overpass-api.de/api/interpreter?data='+encodeURIComponent(`[out:json][timeout:20];(node[traffic_calming]${a};node[highway=traffic_signals]${a};node[highway=speed_camera]${a};nwr[amenity=parking][fee=no]${a};);out center 150;`));
+    if(!r.ok)throw 0;
+    poi=(await r.json()).elements.map(e=>{const t=e.tags;return{lat:e.lat??e.center.lat,lon:e.lon??e.center.lon,id:e.id,k:t.traffic_calming?'kasis':t.highway==='traffic_signals'?'isik':t.highway==='speed_camera'?'radar':'park'}});
+    marks.forEach(m=>m.remove());marks=[];
+  }catch(e){at.t=Date.now()}
+  busy=false;
+}
+setInterval(()=>{
+  if(!pos)return;const c=pos.coords,me={lat:c.latitude,lon:c.longitude};
+  /* iPhone yön vermezse hareketten hesapla */
+  if(prev&&speed>3&&(c.heading==null||isNaN(c.heading))&&meters(me,prev)>8)head=(Math.atan2((me.lon-prev.lon)*Math.cos(me.lat*Math.PI/180),me.lat-prev.lat)*180/Math.PI+360)%360;
+  if(!prev||meters(me,prev)>8)prev=me;
+  hud.innerHTML=`<i style="rotate:${-head}deg">▲</i>${['K','KD','D','GD','G','GB','B','KB'][Math.round(head/45)%8]}`;
+  if(gl&&speed<=3&&compassOn&&Math.abs((head-shownHead+540)%360-180)>8){shownHead=head;gl.easeTo({...cam(),bearing:head,duration:400})}
+  loadPoi(me);
+  if(gl&&!marks.length)marks=poi.map(x=>new maplibregl.Marker({element:el('div',{className:'poi '+x.k,textContent:TYPES[x.k][0],title:TYPES[x.k][1]})}).setLngLat([x.lon,x.lat]).addTo(gl));
+  /* Gidiş yönünde, 250 m içindeki en yakın kasis, ışık veya radar */
+  const ahead=poi.filter(x=>x.k!=='park').map(x=>({...x,m:meters(me,x),dir:Math.atan2((x.lon-me.lon)*Math.cos(me.lat*Math.PI/180),x.lat-me.lat)*180/Math.PI}))
+    .filter(x=>x.m<250&&Math.abs((x.dir-head+540)%360-180)<30).sort((a,b)=>a.m-b.m)[0];
+  chip.hidden=!ahead||speed<5;
+  if(!chip.hidden){chip.textContent=`${TYPES[ahead.k][1]} ${Math.round(ahead.m/10)*10} m`;
+    if(ahead.k!=='isik'&&!warned.has(ahead.id)){warned.add(ahead.id);say('İleride '+TYPES[ahead.k][1])}}
+},1000);
+/* Sürüş modunda bir dokunuşla 20 saniyeliğine tüm düğmeler geri gelir */
+document.addEventListener('click',e=>{if(document.body.classList.contains('drive')&&!e.target.closest('button'))manual=Date.now()+20000});
+document.head.append(el('style',{textContent:`
+.hud{position:absolute;left:50%;translate:-50% 0;top:6px;z-index:3;background:#000c}.hud i{display:block;color:#ff3b30;font-style:normal}
+.chip{position:absolute;left:6px;bottom:20px;z-index:3;background:var(--t);color:#000;font-weight:700;padding:6px 12px;border-radius:12px}
+.poi{min-width:24px;height:24px;border-radius:12px;background:#111;border:2px solid #fff;display:grid;place-items:center;font-size:13px}.poi.park{background:#0a66ff}.poi.kasis{color:#ffb000}
+.dim{position:fixed;inset:0;background:#000;opacity:.3;pointer-events:none;z-index:6}
+#sos{background:#7a1010;border-color:#ff3b30}
+#mic{position:relative;min-height:90px}#mic i{position:absolute;width:auto;height:80%;max-height:170px;max-width:90%}
+body.drive .top,body.drive section:last-child .row,body.drive #park,body.drive [id=wake]{display:none}
+body.drive main{grid-template-columns:22fr 60fr 18fr}
+@media(orientation:landscape) and (max-height:500px){
+ section{gap:6px;overflow:hidden}#player{gap:6px;padding:6px}#now,#vol,#volNote,#wake,#date,#gps+small{display:none}
+ #speedBox{min-height:0;padding:2px}#gauge{min-height:50px}#map{min-height:0}.clogo{display:none}
+ .hud,.mapTool{min-height:64px;top:4px}}`}));
 
 loadRadios();startGPS();keepAwake();
 /* Çevrimdışı açılış için isteğe bağlı sw.js (yoksa sessizce geçilir) */
