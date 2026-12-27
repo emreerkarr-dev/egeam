@@ -680,7 +680,7 @@ async function backup(){
 }
 function restore(){
   const i=el('input',{type:'file',accept:'.json,application/json',onchange:async()=>{
-    try{const d=JSON.parse(await i.files[0].text());if(!Array.isArray(d.fuel))throw 0;S=Object.assign(S,d);save();location.reload()}catch(e){toast('Yedek dosyası okunamadı')}}});
+    try{const d=JSON.parse(await i.files[0].text());if(!Array.isArray(d.fuel)&&!d.vin)throw 0;S=Object.assign(S,d);save();location.reload()}catch(e){toast('Yedek dosyası okunamadı')}}});
   open('Yedekten yükle',el('p',{textContent:'Mevcut kayıtların üzerine yazılır.'}),i);
 }
 $('settings').onclick=()=>form('Ayarlar',[...APP,...CAR],btn('Yedek al',backup),btn('Yedekten yükle',restore),btn('Test modunu aç/kapat',()=>{dlg.close();toggleSim()}));
@@ -817,6 +817,9 @@ function realistic(m){
 document.head.append(el('style',{textContent:`
 .car{width:36px;height:65px;margin:-32px 0 0 -18px;filter:drop-shadow(0 9px 5px #000b)}.car svg,.car img{width:100%;height:100%;object-fit:contain}
 .big .car{width:60px;height:108px;margin:-54px 0 0 -30px}`}));
+
+/* Ruhsat bilgileri: değerler koda yazılmaz, telefonda saklanır */
+CAR.unshift(['owner','Araç sahibi'],['model','Marka / model'],['vin','Şasi no'],['motorNo','Motor no'],['fuelType','Yakıt tipi'],['colorName','Renk']);
 
 loadRadios();startGPS();keepAwake();
 /* Çevrimdışı açılış için isteğe bağlı sw.js (yoksa sessizce geçilir) */
