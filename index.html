@@ -278,7 +278,7 @@ function fields(defs,data){
     let i;
     if(type==='area')i=el('textarea',{rows:4});
     else if(type==='map')i=el('select',{},new Option('Apple Haritalar','apple'),new Option('Google Maps','google'),new Option('Yandex Navi','yandex'));
-    else i=el('input',{type:type==='tel'||type==='date'?type:'text',inputMode:type==='num'?'decimal':type==='tel'?'tel':'text'});
+    else i=el('input',{type:type==='tel'||type==='date'||type==='color'?type:'text',inputMode:type==='num'?'decimal':type==='tel'?'tel':'text'});
     i.value=data[k]??'';inputs[k]=i;return el('label',{textContent:l},i)});
   return{nodes,values:()=>Object.fromEntries(Object.entries(inputs).map(([k,i])=>[k,i.value.trim()]))};
 }
@@ -304,7 +304,7 @@ const APP=[['home','Ev adresi veya enlem,boylam'],['work','İş adresi veya enle
 function form(title,defs,...extra){
   if(!parked())return;
   const f=fields(defs,S);
-  open(title,...f.nodes,btn('Kaydet',()=>{const old=S.radios;Object.assign(S,f.values());save();refresh();if(S.radios!==old){stop();loadRadios()}dlg.close();toast('Kaydedildi')}),...extra);
+  open(title,...f.nodes,btn('Kaydet',()=>{const old=S.radios;Object.assign(S,f.values());save();refresh();drawCar();if(S.radios!==old){stop();loadRadios()}dlg.close();toast('Kaydedildi')}),...extra);
 }
 
 /* ---------- Olaylar ---------- */
@@ -607,7 +607,7 @@ let gl=null,car=null,d3=S.view3d!==false,head=0,lastFix=0;
 const host=el('div'),canvas=el('div');host.style.cssText='position:absolute;inset:0';canvas.style.cssText='width:100%;height:100%';host.append(canvas);
 const viewBtn=el('button',{type:'button',className:'mapTool'}),bigBtn=el('button',{type:'button',className:'mapTool',textContent:'Büyüt'});
 viewBtn.style.left='6px';bigBtn.style.right='6px';
-const cam=()=>({pitch:d3?62:0,zoom:d3?17.5:16.5,padding:{top:$('map').clientHeight*.35,bottom:0,left:0,right:0}});
+const cam=()=>({pitch:d3?68:0,zoom:d3?17.5:16.5,padding:{top:$('map').clientHeight*.35,bottom:0,left:0,right:0}});
 function applyView(){
   viewBtn.textContent=d3?'2B’ye geç':'3B’ye geç';$('map').classList.toggle('flat',!d3);
   if(!gl)return;
@@ -626,7 +626,7 @@ function load3D(){
       const c=pos?.coords;
       const m=new maplibregl.Map({container:canvas,style:'https://tiles.openfreemap.org/styles/liberty',center:c?[c.longitude,c.latitude]:[34.16,39.146],zoom:16,interactive:false,attributionControl:false});
       m.on('load',()=>{gl=m;lastFix=0;$('map').classList.add('gl');$('mapNote').textContent='';
-        car=el('div',{className:'car',innerHTML:'<svg viewBox="0 0 40 64"><rect x="3" y="3" width="34" height="58" rx="13" fill="#00D2FF" stroke="#001018" stroke-width="3"/><path d="M9 19q11-7 22 0l-3 9H12zM12 42h16l2 9H10z" fill="#062530"/><path d="M8 7h7M25 7h7" stroke="#fff" stroke-width="4"/><path d="M7 58h8M25 58h8" stroke="#ff3b30" stroke-width="4"/></svg>'});
+        car=el('div',{className:'car'});drawCar();realistic(m);
         host.append(car);applyView()});
     }catch(e){host.remove()}
   }}));
@@ -702,11 +702,29 @@ $('speedBox').onclick=()=>open('Yolculuk',...[['Süre',Math.round(trip.sec/60)+'
 const dim=el('div',{className:'dim',hidden:true});document.body.append(dim);
 /* ---------- Pusula ve yol uyarıları (OpenStreetMap / Overpass) ---------- */
 const hud=el('button',{type:'button',className:'hud',textContent:'Pusula'}),chip=el('div',{className:'chip',hidden:true});$('map').append(hud,chip);
-let prev=null,compassOn=false,shownHead=0;
-hud.onclick=async()=>{
-  try{if(window.DeviceOrientationEvent?.requestPermission&&await DeviceOrientationEvent.requestPermission()!=='granted')return toast('Pusula izni verilmedi')}catch(e){return}
-  if(!compassOn){compassOn=true;addEventListener('deviceorientation',e=>{if(speed<=3&&e.webkitCompassHeading!=null)head=(e.webkitCompassHeading+(screen.orientation?.angle||0))%360});toast('Pusula açık')}
-};
+let prev=null,compassOn=false;
+/* Telefon döndükçe harita da döner. 15 km/h üstünde GPS yönü esas alınır (araç metali pusulayı saptırır) */
+let turnAt=0;
+if(S.compassFix===undefined)S.compassFix='0';
+APP.push(['compassFix','Pusula düzeltmesi (derece, ör. 90 veya -90)']);
+const drawHud=()=>hud.innerHTML=`<i style="rotate:${-head}deg">▲</i>${['K','KD','D','GD','G','GB','B','KB'][Math.round(head/45)%8]}`;
+function onTurn(e){
+  if(document.hidden||speed>15||e.webkitCompassHeading==null||e.webkitCompassAccuracy<0)return;
+  const target=e.webkitCompassHeading+(screen.orientation?.angle??window.orientation??0)+N(S.compassFix);
+  const diff=((target-head)%360+540)%360-180,now=Date.now();
+  if(Math.abs(diff)<1.5||now-turnAt<100)return; /* titremeyi süz */
+  turnAt=now;head=(head+diff*.5+360)%360;drawHud();
+  me.style.rotate=head+'deg';
+  if(gl&&pos)gl.easeTo({...cam(),center:snap(pos.coords.longitude,pos.coords.latitude),bearing:head,duration:150,easing:t=>t});
+}
+async function startCompass(){
+  if(compassOn||!window.DeviceOrientationEvent)return;
+  try{if(DeviceOrientationEvent.requestPermission&&await DeviceOrientationEvent.requestPermission()!=='granted')return toast('Pusula izni verilmedi')}catch(e){return}
+  if(!compassOn){compassOn=true;addEventListener('deviceorientation',onTurn)}
+}
+hud.onclick=startCompass;
+/* iPhone izni yalnızca dokunuşla ister: ilk dokunuşta sor */
+document.addEventListener('click',startCompass,{once:true,capture:true});
 const TYPES={kasis:['▲','Kasis'],isik:['🚦','Trafik ışığı'],radar:['📷','Radar'],park:['P','Ücretsiz park']};
 let poi=[],marks=[],at=null,busy=false,warned=new Set();
 const meters=(a,b)=>Math.hypot(a.lat-b.lat,(a.lon-b.lon)*Math.cos(a.lat*Math.PI/180))*111320;
@@ -726,8 +744,7 @@ setInterval(()=>{
   /* iPhone yön vermezse hareketten hesapla */
   if(prev&&speed>3&&(c.heading==null||isNaN(c.heading))&&meters(me,prev)>8)head=(Math.atan2((me.lon-prev.lon)*Math.cos(me.lat*Math.PI/180),me.lat-prev.lat)*180/Math.PI+360)%360;
   if(!prev||meters(me,prev)>8)prev=me;
-  hud.innerHTML=`<i style="rotate:${-head}deg">▲</i>${['K','KD','D','GD','G','GB','B','KB'][Math.round(head/45)%8]}`;
-  if(gl&&speed<=3&&compassOn&&Math.abs((head-shownHead+540)%360-180)>8){shownHead=head;gl.easeTo({...cam(),bearing:head,duration:400})}
+  drawHud();
   loadPoi(me);
   if(gl&&!marks.length)marks=poi.map(x=>new maplibregl.Marker({element:el('div',{className:'poi '+x.k,textContent:TYPES[x.k][0],title:TYPES[x.k][1]})}).setLngLat([x.lon,x.lat]).addTo(gl));
   /* Gidiş yönünde, 250 m içindeki en yakın kasis, ışık veya radar */
@@ -752,6 +769,54 @@ body.drive main{grid-template-columns:22fr 60fr 18fr}
  section{gap:6px;overflow:hidden}#player{gap:6px;padding:6px}#now,#vol,#volNote,#wake,#date,#gps+small{display:none}
  #speedBox{min-height:0;padding:2px}#gauge{min-height:50px}#map{min-height:0}.clogo{display:none}
  .hud,.mapTool{min-height:64px;top:4px}}`}));
+
+/* ---------- Sedan araç simgesi (markasız) ve kendi görselin ---------- */
+if(S.carColor===undefined)S.carColor='#c9cdd3';
+APP.push(['carColor','Araç rengi','color']);
+function drawCar(){
+  if(!car)return;
+  if(S.carImg){car.replaceChildren(el('img',{src:S.carImg,alt:''}));return}
+  const c=/^#[0-9a-f]{6}$/i.test(S.carColor)?S.carColor:'#c9cdd3';
+  car.innerHTML=`<svg viewBox="0 0 60 108">
+<path d="M9 36l-7 3v6h8zM51 36l7 3v6h-8z" fill="${c}" stroke="#111"/>
+<path d="M30 2C17 2 11 6 9 16L7 40v52c0 9 4 13 11 14h24c7-1 11-5 11-14V40l-2-24C49 6 43 2 30 2z" fill="${c}" stroke="#111" stroke-width="1.5"/>
+<path d="M17 10q-3 14-1 24M43 10q3 14 1 24" fill="none" stroke="#0004"/>
+<path d="M13 38q17-9 34 0l-5 16H18zM18 73h24l4 13q-16 5-32 0z" fill="#17232e"/>
+<rect x="17" y="53" width="26" height="21" rx="4" fill="${c}" stroke="#0005"/>
+<path d="M11 43l5 12v19l-5 10zM49 43l-5 12v19l5 10z" fill="#17232e"/>
+<path d="M11 12l8-6M49 12l-8-6" stroke="#fff" stroke-width="3" stroke-linecap="round"/>
+<path d="M9 94l12 3v5l-11-2zM51 94l-12 3v5l11-2z" fill="#e0201a"/>
+<rect x="22" y="98" width="16" height="6" rx="1" fill="#fff"/><text x="30" y="102.700" font-size="3.800" text-anchor="middle" fill="#000"></text></svg>`;
+  car.querySelector('text').textContent=S.plate||'';
+}
+function carPhoto(){
+  const i=el('input',{type:'file',accept:'image/*',onchange:async()=>{
+    try{const b=await createImageBitmap(i.files[0]),k=220/Math.max(b.width,b.height),c=el('canvas',{width:b.width*k,height:b.height*k});
+      c.getContext('2d').drawImage(b,0,0,c.width,c.height);S.carImg=c.toDataURL('image/png');save();drawCar();dlg.close()}catch(e){toast('Görsel okunamadı')}}});
+  open('Kendi araç görselim',el('p',{textContent:'Arkadan veya üstten çekilmiş, arka planı temizlenmiş bir görsel en iyi sonucu verir.'}),i,
+    btn('Varsayılan sedana dön',()=>{delete S.carImg;save();drawCar();dlg.close()}));
+}
+$('settings').onclick=()=>form('Ayarlar',[...APP,...CAR],btn('Araç görseli seç',carPhoto),btn('Yedek al',backup),btn('Yedekten yükle',restore),btn('Test modunu aç/kapat',()=>{dlg.close();toggleSim()}));
+/* ---------- Gerçekçi harita: asfalt, kaldırım, şerit çizgisi, gökyüzü, gölgeli binalar ---------- */
+function realistic(m){
+  const h=new Date().getHours(),night=h>=19||h<7,set=(f)=>{try{f()}catch(e){}};
+  set(()=>m.setMaxPitch(72));
+  for(const l of m.getStyle().layers){
+    if(l.type==='background')set(()=>m.setPaintProperty(l.id,'background-color',night?'#1b211d':'#dcd8cc'));
+    if(l.type!=='line'||l['source-layer']!=='transportation'||/rail|path|ferry|pedestrian/.test(l.id))continue;
+    set(()=>m.setPaintProperty(l.id,'line-color',/casing/.test(l.id)?(night?'#6b7078':'#f4f4ee'):(night?'#2b2f36':'#5b5f66')));
+  }
+  set(()=>m.addLayer({id:'lane',type:'line',source:'openmaptiles','source-layer':'transportation',minzoom:15,
+    filter:['in',['get','class'],['literal',['motorway','trunk','primary','secondary','tertiary']]],
+    paint:{'line-color':'#f5f1d8','line-width':['interpolate',['linear'],['zoom'],15,.8,19,3],'line-dasharray':[4,4]}}));
+  set(()=>{m.setPaintProperty('building-3d','fill-extrusion-color',['interpolate',['linear'],['coalesce',['get','render_height'],6],0,night?'#39404c':'#d9cbb8',20,night?'#465064':'#c4b7a8',80,night?'#5a6a86':'#a9b6c4']);
+    m.setPaintProperty('building-3d','fill-extrusion-vertical-gradient',true);m.setPaintProperty('building-3d','fill-extrusion-opacity',.95)});
+  set(()=>m.setLight({anchor:'map',position:[1.4,210,40],intensity:.45}));
+  set(()=>m.setSky({'sky-color':night?'#050a18':'#6fb4ef','horizon-color':night?'#26324d':'#dceefb','fog-color':night?'#1b211d':'#e6e8e4','sky-horizon-blend':.6,'horizon-fog-blend':.6,'fog-ground-blend':.75}));
+}
+document.head.append(el('style',{textContent:`
+.car{width:36px;height:65px;margin:-32px 0 0 -18px;filter:drop-shadow(0 9px 5px #000b)}.car svg,.car img{width:100%;height:100%;object-fit:contain}
+.big .car{width:60px;height:108px;margin:-54px 0 0 -30px}`}));
 
 loadRadios();startGPS();keepAwake();
 /* Çevrimdışı açılış için isteğe bağlı sw.js (yoksa sessizce geçilir) */
