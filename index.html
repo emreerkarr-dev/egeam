@@ -64,6 +64,14 @@ button{font-size:15px;line-height:1.2}
 dialog::backdrop{background:#000c;backdrop-filter:blur(8px)}
 @keyframes in{from{opacity:0;translate:0 14px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+#map{position:relative;flex:1;min-height:110px;padding:0;overflow:hidden;display:grid;place-items:center}
+#map iframe{position:absolute;inset:0;width:100%;height:100%;border:0;pointer-events:none}
+#mapBtn{position:absolute;right:6px;top:6px;z-index:2;background:#000c}
+#map.big{position:fixed;inset:max(8px,env(safe-area-inset-top)) 8px 8px;z-index:7}
+#map.big iframe{pointer-events:auto}
+.top{gap:6px}.top button{min-width:0;padding:0 2px;font-size:13px}
+#player{flex:none}
+@media(orientation:portrait){#map{min-height:240px}}
 </style>
 </head>
 <body>
@@ -75,8 +83,8 @@ dialog::backdrop{background:#000c;backdrop-filter:blur(8px)}
   <small id="wake">Ekran kilidi: bekliyor</small>
 </section>
 <section>
-  <div class="row"><button data-nav="home">Ev</button><button data-nav="work">İş</button><button id="places">Konumlar</button></div>
-  <div class="row"><button data-music="spotify">Spotify</button><button data-music="youtube">YouTube</button></div>
+  <div class="row top"><button data-nav="home">Ev</button><button data-nav="work">İş</button><button id="places">Konumlar</button><button data-music="spotify">Spotify</button><button data-music="youtube">YouTube</button></div>
+  <div class="card" id="map"><small id="mapNote">Konum bekleniyor</small><button id="mapBtn">Büyüt</button></div>
   <div class="card" id="player">
     <div id="now">Radyo kapalı</div>
     <div class="row">
@@ -230,25 +238,40 @@ let rec=null;
 function listen(){
   if(rec)return rec.abort();
   if(!SR)return fallback('Bu modda ses tanıma desteklenmiyor');
-  if(window.speechSynthesis)speechSynthesis.speak(new SpeechSynthesisUtterance('')); /* iOS ses kilidini aç */
-  let resume=!audio.paused,heard=false;audio.pause();
-  rec=new SR();rec.lang='tr-TR';rec.interimResults=false;
-  rec.onresult=e=>{heard=true;const s=e.results[0][0].transcript;
-    if(/durdur|sustur|kapat/i.test(s))resume=false;
-    command(s);toast('Anlaşılan: '+s+' — '+$('toast').textContent,5000)};
-  rec.onerror=e=>{
+  if(window.speechSynthesis){speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(''))}
+  let resume=!audio.paused,done=false,text='',silence;audio.pause();
+  const r=rec=new SR();r.lang='tr-TR';r.interimResults=true;r.continuous=false;
+  const run=()=>{
+    if(done||!text)return;done=true;clearTimeout(silence);r.abort();
+    if(/durdur|sustur|kapat|spotify|youtube|yutu/i.test(text))resume=false;
+    command(text);toast('Anlaşılan: '+text+' — '+$('toast').textContent,4000);
+  };
+  r.onresult=e=>{
+    if(done)return;
+    text=[...e.results].map(x=>x[0].transcript).join(' ').trim();toast(text);
+    clearTimeout(silence);
+    const t=text.toLocaleLowerCase('tr-TR');
+    /* Tamamlanmış kısa komut: hemen çalıştır. Diğerleri: kısa sessizlik bekle */
+    if(e.results[e.results.length-1].isFinal||(!/yakıt|spotify|youtube|yutu/.test(t)&&/(durdur|sustur|kapat|park et|park ettim|radyoyu aç|radyo aç|oynat|eve git|işe git)$/.test(t)))run();
+    else silence=setTimeout(run,900);
+  };
+  r.onerror=e=>{
     if(['not-allowed','service-not-allowed','audio-capture'].includes(e.error))fallback('Mikrofon kullanılamıyor. İzinleri ve Siri/Dikte ayarını kontrol edin');
     else if(e.error!=='aborted')toast(e.error==='network'?'Ses tanıma için internet gerekli':'Sizi duyamadım')};
-  rec.onend=()=>{rec=null;$('mic').classList.remove('on');clearTimeout(limit);if(resume)setTimeout(play,heard?2000:300)};
-  const limit=setTimeout(()=>rec&&rec.abort(),8000);
-  try{rec.start();$('mic').classList.add('on')}catch(e){rec.onend();fallback('Mikrofon başlatılamadı')}
+  const limit=setTimeout(()=>{run();r.abort()},6000);
+  r.onend=()=>{run();if(rec!==r)return;rec=null;$('mic').classList.remove('on');clearTimeout(limit);clearTimeout(silence);if(resume)setTimeout(play,done?1200:200)};
+  try{r.start();$('mic').classList.add('on')}catch(e){r.onend();fallback('Mikrofon başlatılamadı')}
 }
 
 /* ---------- Pencereler ---------- */
 const dlg=$('dlg');
 function el(tag,props={},...kids){const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e}
 const btn=(text,onclick)=>el('button',{type:'button',textContent:text,onclick});
-function open(title,...kids){dlg.replaceChildren(el('h2',{textContent:title}),...kids,el('div',{className:'row'},btn('Kapat',()=>dlg.close())));if(!dlg.open)dlg.showModal()}
+function open(title,...kids){
+  const head=el('div',{className:'item'},el('h2',{textContent:title}),btn('✕ Ana sayfa',()=>dlg.close()));
+  head.style.cssText='position:sticky;top:-14px;z-index:2;background:#000;padding:8px 0;margin-top:-14px';
+  dlg.replaceChildren(head,...kids);if(!dlg.open){dlg.showModal();dlg.scrollTop=0}
+}
 /* Form üretici: [anahtar, etiket, tür] */
 function fields(defs,data){
   const inputs={},nodes=defs.map(([k,l,type])=>{
@@ -437,6 +460,55 @@ for(const[sel,d]of[
 ['#settings','M4 7h9M17 7h3M4 17h3M11 17h9M15 4v6M9 14v6']])
   document.querySelector(sel).insertAdjacentHTML('afterbegin',`<svg class="ic" viewBox="0 0 24 24"><path d="${d}"/></svg>`);
 
+/* ---------- Spotify ve YouTube ---------- */
+if(S.music===undefined)S.music='';
+APP.push(['music','Çalma listeleri (her satır: Ad | Spotify veya YouTube bağlantısı)','area']);
+/* Gerçek bağlantı: iPhone'da parmakla dokunulan bağlantı uygulamayı en güvenilir şekilde açar */
+function link(text,href,web){
+  const a=el('a',{textContent:text,href,onclick:()=>stop()});if(web){a.target='_blank';a.rel='noopener'}
+  a.style.cssText='display:flex;align-items:center;justify-content:center;min-height:64px;margin-bottom:8px;border:1px solid var(--v);border-radius:20px;color:#fff;font-weight:600;text-decoration:none';
+  return a;
+}
+/* Paylaşım bağlantısını uygulama adresine ve gömülü oynatıcı adresine çevirir */
+function parseMusic(u){
+  let m=u.match(/(?:open\.spotify\.com\/(?:intl-\w+\/)?|spotify:)(track|playlist|album|artist|episode|show)[\/:](\w+)/);
+  if(m)return{app:'spotify',deep:`spotify:${m[1]}:${m[2]}`,embed:`https://open.spotify.com/embed/${m[1]}/${m[2]}`};
+  if(!/^https:\/\/((www\.|music\.|m\.)?youtube\.com|youtu\.be)\//.test(u))return null;
+  const deep='youtube://'+u.slice(8),list=u.match(/[?&]list=([\w-]+)/),v=u.match(/(?:v=|youtu\.be\/|shorts\/|live\/)([\w-]{11})/);
+  const embed=v?`https://www.youtube.com/embed/${v[1]}?autoplay=1&playsinline=1`:list?`https://www.youtube.com/embed/videoseries?list=${list[1]}&playsinline=1`:null;
+  return{app:'youtube',deep,embed};
+}
+/* Uygulama içi oynatıcı */
+const mp=el('div');mp.hidden=true;
+mp.style.cssText='position:fixed;inset:max(8px,env(safe-area-inset-top)) 8px 8px;z-index:8;background:#000;display:flex;flex-direction:column;gap:8px';
+const showPlayer=on=>{mp.style.display=on?'flex':'none';back.hidden=on||!mp.firstChild?.nextSibling};
+const back=btn('Oynatıcıya dön',()=>{if(parked())showPlayer(true)});back.hidden=true;$('player').append(back);
+document.body.append(mp);mp.style.display='none';
+function playHere(info){
+  if(!parked())return;stop();dlg.close();
+  const frame=el('iframe',{src:info.embed,allow:'autoplay; encrypted-media',title:'Müzik oynatıcı'});frame.style.cssText='flex:1;width:100%;border:0;border-radius:16px';
+  mp.replaceChildren(el('div',{className:'row'},btn('Ana sayfa (çalmaya devam)',()=>showPlayer(false)),btn('Kapat',()=>{mp.replaceChildren();showPlayer(false)})),frame);showPlayer(true);
+}
+setInterval(()=>{if(speed>10&&!sim&&mp.style.display!=='none')showPlayer(false)},1000); /* sürüşte video ekranda kalmasın */
+function musicMenu(app,query=''){
+  const sp=app==='spotify',name=sp?'Spotify':'YouTube';
+  const urls=q=>sp?[q?'spotify:search:'+q:'spotify:',q?'https://open.spotify.com/search/'+q:'https://open.spotify.com']
+    :[q?'youtube://www.youtube.com/results?search_query='+q:'youtube://',q?'https://www.youtube.com/results?search_query='+q:'https://www.youtube.com'];
+  const appLink=link(name+' uygulamasında aç',urls('')[0]),webLink=link('Web’de aç',urls('')[1],true);
+  const input=el('input',{placeholder:'Şarkı veya sanatçı',value:query});
+  input.oninput=()=>{const[d,w]=urls(encodeURIComponent(input.value.trim()));appLink.href=d;webLink.href=w};input.oninput();
+  const paste=el('input',{placeholder:'Paylaş → Bağlantıyı kopyala → yapıştır'});
+  const saved=lines(S.music).map(([n,u])=>[n,parseMusic(u)]).filter(x=>x[1]?.app===app);
+  open(name,el('label',{textContent:'Ara'},input),appLink,webLink,
+    ...saved.map(([n,i])=>el('div',{className:'row'},...(i.embed?[btn('▶ '+n,()=>playHere(i))]:[]),link(n+' uygulamada',i.deep))),
+    el('label',{textContent:'Bağlantıyla burada çal'},paste),
+    btn('Burada çal',()=>{const i=parseMusic(paste.value.trim());i?.embed?playHere(i):toast('Geçerli bir Spotify veya YouTube bağlantısı yapıştırın')}));
+  return appLink;
+}
+/* Sesli komut: uygulamayı açmayı dener, açılmazsa pencerede düğme hazır bekler */
+function openMusic(app,query){stop();const a=musicMenu(app,query);location.href=a.href}
+document.querySelectorAll('[data-music]').forEach(b=>b.onclick=()=>musicMenu(b.dataset.music));
+
 /* ---------- İstasyon bulma ve otomatik onarım (radio-browser.info) ---------- */
 var wait;const tried=new Set();
 const SERVERS=['https://de1.api.radio-browser.info','https://de2.api.radio-browser.info','https://fi1.api.radio-browser.info'];
@@ -478,6 +550,25 @@ function stationDialog(){
   open('İstasyon bul',el('label',{textContent:'Kanal ara'},input),btn('Ara',search),out);search();
 }
 $('find').onclick=stationDialog;
+
+/* ---------- Canlı konum haritası (Google Haritalar) ---------- */
+let shown=null;
+function drawMap(){
+  if(!navigator.onLine){$('mapNote').textContent='Harita için internet gerekli';return}
+  if(!pos)return;
+  const{latitude:la,longitude:lo}=pos.coords,now=Date.now();
+  if(shown){ /* yalnızca yeterince yol alınınca yenile: titreme ve veri tasarrufu */
+    const m=Math.hypot(la-shown.la,(lo-shown.lo)*Math.cos(la*Math.PI/180))*111320;
+    if(m<100||now-shown.at<8000)return;
+  }
+  shown={la,lo,at:now};
+  const f=el('iframe',{title:'Konum haritası',src:`https://maps.google.com/maps?q=${la},${lo}&z=16&hl=tr&output=embed`});
+  f.style.opacity=0;
+  f.onload=()=>{f.style.opacity=1;$('map').querySelectorAll('iframe').forEach(x=>x!==f&&x.remove());$('mapNote').textContent=''};
+  $('map').append(f);
+}
+setInterval(drawMap,2000);
+$('mapBtn').onclick=()=>{const big=$('map').classList.toggle('big');$('mapBtn').textContent=big?'✕ Ana sayfa':'Büyüt'};
 
 loadRadios();startGPS();keepAwake();
 /* Çevrimdışı açılış için isteğe bağlı sw.js (yoksa sessizce geçilir) */
