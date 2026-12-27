@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Egea Kokpit">
+<meta name="theme-color" content="#000000">
+<title>Egea Kokpit</title>
+<style>
+:root{--k:#121212;--c:#242424;--v:#00D2FF;--t:#FF6B00}
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;background:#000;color:#fff;font-family:-apple-system,system-ui,sans-serif;-webkit-user-select:none;user-select:none}
+main{display:grid;grid-template-columns:25fr 45fr 30fr;gap:10px;height:100dvh;padding:max(8px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left))}
+section{display:flex;flex-direction:column;gap:10px;min-height:0;min-width:0;overflow:auto}
+.card{background:var(--k);border:1px solid var(--c);border-radius:16px;padding:8px;text-align:center}
+button,select,input,textarea{font:inherit;color:#fff;background:var(--k);border:1px solid var(--c);border-radius:14px}
+button,select,input{min-height:64px;min-width:64px;padding:0 10px;font-weight:600}
+button:active{border-color:var(--v)}
+button svg{width:30px;height:30px;fill:currentColor;vertical-align:middle}
+.row{display:flex;gap:10px}.row>*{flex:1}
+#speedBox{flex:1;min-height:150px;display:flex;flex-direction:column;justify-content:center}
+#speed{font:700 clamp(56px,11vw,120px)/1 "DIN Condensed","DIN Alternate",sans-serif;font-variant-numeric:tabular-nums;color:var(--v)}
+#clock{font-size:30px;font-weight:700}small{color:#999;font-size:13px}
+#player{flex:1;display:flex;flex-direction:column;justify-content:center;gap:8px}
+#play{background:var(--v);color:#000}
+#vol{width:100%;min-height:28px;accent-color:var(--v)}
+#mic{flex:1;min-height:150px;display:flex;align-items:center;justify-content:center}
+#mic i{width:min(100%,170px);aspect-ratio:1;border-radius:50%;background:var(--t);color:#000;display:grid;place-items:center}
+#mic svg{width:50%;height:50%}
+#mic.on i{animation:p 1.1s infinite}
+@keyframes p{0%{box-shadow:0 0 0 0 #ff6b00cc}100%{box-shadow:0 0 0 30px #ff6b0000}}
+#toast{position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:9;background:#181818;border:2px solid var(--t);border-radius:14px;padding:14px 20px;font-size:19px;max-width:90%;display:none;text-align:center}
+#toast a{display:block;color:var(--v);padding:20px}
+dialog{background:#000;color:#fff;border:1px solid var(--c);border-radius:18px;width:min(640px,94vw);max-height:92dvh;padding:14px}
+dialog>*{margin-bottom:10px}
+label{display:block;color:#aaa;font-size:14px}
+label input,label select,textarea{width:100%;margin-top:4px;-webkit-user-select:text;user-select:text}
+textarea{padding:10px;min-height:90px}
+.item{display:flex;align-items:center;justify-content:space-between;gap:10px}
+@media(orientation:portrait){main{grid-template-columns:1fr;height:auto;min-height:100dvh}section{overflow:visible}#speedBox{min-height:180px}}
+@media(prefers-reduced-motion:reduce){#mic.on i{animation:none;outline:8px solid #fff}}
+/* ---------- Modern görünüm ---------- */
+.card,button,select{background:linear-gradient(165deg,#181818,#0e0e0e);border-radius:20px}
+button{transition:transform .12s,border-color .25s,box-shadow .25s}
+button:active{transform:scale(.95);box-shadow:0 0 0 3px #00d2ff44}
+button .ic{display:block;margin:0 auto 3px;width:24px;height:24px;fill:none;stroke:var(--v);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+button{font-size:15px;line-height:1.2}
+#clock{font-weight:300;font-size:34px;letter-spacing:1px}
+#gauge{position:relative;flex:1;min-height:86px}
+#gauge svg{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke-width:11;stroke-linecap:round}
+#arc{stroke:var(--v);stroke-dasharray:100 100;stroke-dashoffset:100;transition:stroke-dashoffset .6s ease-out,opacity .3s}
+#speed{position:absolute;inset:0;display:grid;place-items:center;font-size:clamp(48px,9vw,104px);color:#fff}
+#now{font-size:19px;font-weight:600;color:var(--v)}
+#play{border-radius:99px;border:0;background:var(--v);box-shadow:0 4px 22px #00d2ff55}
+#mic{background:radial-gradient(circle,#ff6b0022,#0e0e0e 70%)}
+#mic i{box-shadow:0 0 0 10px #ff6b0022,0 8px 30px #ff6b0055}
+#park{border-color:#00d2ff66}
+#toast{backdrop-filter:blur(14px);background:#181818ee}
+#toast,dialog[open]{animation:in .25s ease-out}
+dialog::backdrop{background:#000c;backdrop-filter:blur(8px)}
+@keyframes in{from{opacity:0;translate:0 14px}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<section>
+  <div class="card"><div id="clock">--:--</div><small id="date"></small></div>
+  <div class="card" id="speedBox"><div id="gauge"><svg viewBox="0 0 200 180" aria-hidden="true"><path stroke="#242424" pathLength="100" d="M43 157A80 80 0 1 1 157 157"/><path id="arc" pathLength="100" d="M43 157A80 80 0 1 1 157 157"/></svg><div id="speed">--</div></div><small>km/h</small><small id="gps">GPS bekleniyor</small></div>
+  <button id="park">Park yerini kaydet</button>
+  <small id="wake">Ekran kilidi: bekliyor</small>
+</section>
+<section>
+  <div class="row"><button data-nav="home">Ev</button><button data-nav="work">İş</button><button id="places">Konumlar</button></div>
+  <div class="row"><button data-music="spotify">Spotify</button><button data-music="youtube">YouTube</button></div>
+  <div class="card" id="player">
+    <div id="now">Radyo kapalı</div>
+    <div class="row">
+      <button id="prev" aria-label="Önceki"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
+      <button id="play" aria-label="Oynat veya duraklat"><svg viewBox="0 0 24 24"><path id="pi" d="M7 4v16l13-8z"/></svg></button>
+      <button id="next" aria-label="Sonraki"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5l11 7-11 7z"/></svg></button>
+    </div>
+    <input id="vol" type="range" min="0" max="1" step=".05" aria-label="Ses"><small id="volNote"></small>
+    <select id="station" aria-label="Radyo"></select>
+  </div>
+</section>
+<section>
+  <button id="mic" aria-label="Sesli komut"><i><svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 003-3V5a3 3 0 00-6 0v7a3 3 0 003 3zm6-3a6 6 0 01-12 0H4a8 8 0 007 7.9V23h2v-3.100A8 8 0 0020 12z"/></svg></i></button>
+  <div class="row"><button id="fuel">Yakıt ekle</button><button id="info">Araç / Bakım</button></div>
+  <div class="row"><button id="walk">Aracıma yürü</button><button id="settings">Ayarlar</button></div>
+</section>
+</main>
+<div id="toast" role="status"></div>
+<dialog id="dlg"></dialog>
+<audio id="audio" preload="none" playsinline></audio>
+
+<script>
+'use strict';
+/* ---------- Depolama ---------- */
+const DEF={home:'',work:'',map:'apple',places:'',plate:'',lastKm:'',nextKm:'',tire:'',phone:'',station:0,vol:1,park:null,fuel:[],
+radios:'TRT FM | https://radio-trtfm.live.trt.com.tr/master.m3u8\nTRT Radyo 1 | https://radio-trtradyo1.live.trt.com.tr/master.m3u8\nTRT Türkü | https://radio-trtturku.live.trt.com.tr/master.m3u8\nTRT Nağme | https://radio-trtnagme.live.trt.com.tr/master.m3u8'};
+let S={...DEF};
+try{Object.assign(S,JSON.parse(localStorage.getItem('egea')||'{}'))}catch(e){}
+const save=()=>{try{localStorage.setItem('egea',JSON.stringify(S))}catch(e){toast('Kayıt yapılamadı')}};
+const $=id=>document.getElementById(id);
+/* "Ad | değer" satırlarını listeye çevirir */
+const lines=t=>t.split('\n').map(l=>l.split('|').map(x=>x.trim())).filter(a=>a[0]&&a[1]);
+
+/* ---------- Bildirim ve konuşma ---------- */
+let toastTimer;
+function toast(msg,ms=3500){const t=$('toast');t.textContent=msg;t.style.display='block';clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.style.display='none',ms)}
+function say(msg){toast(msg,5000);if(!window.speechSynthesis)return;speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(msg);u.lang='tr-TR';speechSynthesis.speak(u)}
+
+/* ---------- Saat ---------- */
+function tick(){const d=new Date();$('clock').textContent=d.toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit'});$('date').textContent=d.toLocaleDateString('tr-TR',{weekday:'long',day:'numeric',month:'long'})}
+tick();setInterval(tick,1000);
+
+/* ---------- GPS ---------- */
+let pos=null,speed=0,sim=null;
+function showSpeed(v,note){speed=v||0;$('arc').style.strokeDashoffset=100-Math.min(speed/180,1)*100;$('arc').style.opacity=speed<1?0:1;$('speed').textContent=v==null?'--':Math.round(v);$('gps').textContent=note}
+function startGPS(){
+  if(!navigator.geolocation)return showSpeed(null,'GPS desteklenmiyor');
+  navigator.geolocation.watchPosition(p=>{
+    pos=p;if(sim)return;const s=p.coords.speed;
+    showSpeed(s==null||s<0?null:s*3.6,'GPS ±'+Math.round(p.coords.accuracy)+' m');
+  },e=>{if(!sim)showSpeed(null,e.code===1?'Konum izni kapalı. Ayarlar’dan açın':'GPS sinyali yok')},
+  {enableHighAccuracy:true,maximumAge:1000,timeout:15000});
+}
+setInterval(()=>{if(!sim&&pos&&Date.now()-pos.timestamp>15000)showSpeed(null,'GPS sinyali bekleniyor')},5000);
+function toggleSim(){
+  if(sim){clearInterval(sim);sim=null;showSpeed(null,'GPS bekleniyor');return toast('Test modu kapalı')}
+  let v=0;sim=setInterval(()=>{v=(v+4)%124;showSpeed(v,'TEST MODU')},500);toast('Test modu açık');
+}
+
+/* ---------- Ekranı açık tutma ---------- */
+let lock=null;
+async function keepAwake(){
+  if(lock&&!lock.released)return;
+  try{lock=await navigator.wakeLock.request('screen');$('wake').textContent='Ekran açık kalacak';
+    lock.addEventListener('release',()=>$('wake').textContent='Ekran kilidi kapandı, dokunun');
+  }catch(e){$('wake').textContent='Ekran kilidi yok: Otomatik Kilit’i kapatın'}
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)keepAwake()});
+document.addEventListener('click',keepAwake);
+
+/* ---------- Park ---------- */
+function park(){
+  const store=p=>{S.park={lat:p.coords.latitude,lon:p.coords.longitude,at:Date.now()};save();say('Park yeri kaydedildi')};
+  if(pos&&Date.now()-pos.timestamp<10000)return store(pos);
+  if(!navigator.geolocation)return say('Konum desteklenmiyor');
+  toast('Konum alınıyor');
+  navigator.geolocation.getCurrentPosition(store,()=>say('Konum alınamadı, park yeri kaydedilmedi'),{enableHighAccuracy:true,timeout:10000});
+}
+
+/* ---------- Navigasyon ---------- */
+function openMap(dest,walk){
+  const q=encodeURIComponent(dest),c=dest.match(/^\s*(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)\s*$/);
+  const apple=`https://maps.apple.com/?daddr=${q}&dirflg=${walk?'w':'d'}`;
+  let url=`maps://?daddr=${q}&dirflg=${walk?'w':'d'}`,web=apple;
+  if(S.map==='google'){const m=walk?'walking':'driving';url=`comgooglemaps://?daddr=${q}&directionsmode=${m}`;web=`https://www.google.com/maps/dir/?api=1&destination=${q}&travelmode=${m}`}
+  if(S.map==='yandex'&&!walk){url=c?`yandexnavi://build_route_on_map?lat_to=${c[1]}&lon_to=${c[2]}`:`yandexnavi://map_search?text=${q}`;web=`https://yandex.com.tr/maps/?rtext=~${q}&rtt=auto`}
+  location.href=url;
+  /* Uygulama açılmadıysa web bağlantısı sun */
+  setTimeout(()=>{if(document.hidden)return;toast('',8000);const a=document.createElement('a');a.href=web;a.target='_blank';a.textContent='Açılmadıysa web haritasını aç';$('toast').append(a)},1800);
+}
+function go(key){if(!S[key])return say((key==='home'?'Ev':'İş')+' adresi kayıtlı değil. Ayarlardan ekleyin');openMap(S[key])}
+function walk(){S.park?openMap(S.park.lat.toFixed(6)+','+S.park.lon.toFixed(6),true):say('Kayıtlı park yeri yok')}
+
+/* ---------- Radyo ---------- */
+const audio=$('audio');
+let radios=[];
+function loadRadios(){radios=lines(S.radios);S.station=Math.min(S.station,Math.max(radios.length-1,0));$('station').replaceChildren(...radios.map((r,i)=>new Option(r[0],i)));$('station').value=S.station}
+function play(){
+  const r=radios[S.station];if(!r)return say('Kayıtlı radyo yok');
+  if(audio.dataset.url!==r[1]){audio.src=r[1];audio.dataset.url=r[1]}
+  $('now').textContent=r[0]+' bağlanıyor';
+  audio.play().catch(e=>toast(e.name==='NotAllowedError'?'Oynat düğmesine dokunun':'Yayın açılamadı'));
+}
+/* Canlı yayında kaldığı yerden değil, güncel yayından devam etsin */
+function stop(){audio.pause();audio.removeAttribute('src');delete audio.dataset.url;audio.load();icon(false);$('now').textContent='Radyo kapalı'}
+function step(n){if(!radios.length)return;S.station=(S.station+n+radios.length)%radios.length;$('station').value=S.station;save();play()}
+function icon(on){$('pi').setAttribute('d',on?'M6 5h4v14H6zM14 5h4v14h-4z':'M7 4v16l13-8z')}
+audio.onplaying=()=>{icon(true);$('now').textContent=radios[S.station][0]+' canlı';
+  if('mediaSession'in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:radios[S.station][0],artist:'Egea Kokpit'})};
+audio.onpause=()=>icon(false);
+audio.onerror=()=>{if(audio.dataset.url){icon(false);$('now').textContent='Yayın açılamadı, başka kanal seçin'}};
+if('mediaSession'in navigator)for(const[a,f]of[['play',play],['pause',stop],['previoustrack',()=>step(-1)],['nexttrack',()=>step(1)]])navigator.mediaSession.setActionHandler(a,f);
+/* iOS ses seviyesini web uygulamasına bırakmaz */
+audio.volume=.5;
+if(audio.volume!==.5){$('vol').disabled=true;$('vol').hidden=true;$('volNote').textContent='Sesi araçtan veya telefon tuşlarından ayarlayın'}
+audio.volume=$('vol').value=S.vol;
+
+/* ---------- Sesli komut ---------- */
+function command(text){
+  const t=text.toLocaleLowerCase('tr-TR').trim(),w=t.split(/[^a-zçğıöşü0-9]+/);
+  const has=(...a)=>a.some(x=>t.includes(x));
+  if(has('depoyu','depo dol'))return filled();
+  if(has('hatırlat','uyarı'))return say(alerts().map(a=>a.text).join('. ')||'Bekleyen uyarı yok');
+  if(has('spotify','youtube','yutub','yutup')){
+    const q=t.replace(/(spotify|youtube|yutub|yutup)\S*/g,'').replace(/(^|\s)(aç|çal|oynat|dinle)(?=\s|$)/g,' ').trim();
+    return openMusic(has('spotify')?'spotify':'youtube',q);
+  }
+  if(has('yakıt')){
+    const m=t.replace(/(\d)[.\s](?=\d{3}(\D|$))/g,'$1').replace(',','.').match(/\d+(\.\d+)?/);
+    if(!m)return say('Tutarı anlayamadım');
+    S.fuel.unshift({at:Date.now(),tl:+m[0]});save();return say(m[0]+' liralık yakıt notu kaydedildi');
+  }
+  if(has('park'))return park();
+  if(has('durdur','sustur','kapat'))return stop();
+  if(has('radyo','oynat'))return play();
+  if(has('bakım','durum'))return status();
+  if(w.includes('ev')||w.includes('eve'))return go('home');
+  if(w.includes('iş')||w.includes('işe'))return go('work');
+  say('Komutu anlayamadım');
+}
+function status(){
+  const f=S.fuel[0];
+  say((S.lastKm?`Son bakım ${S.lastKm} kilometrede. `:'Bakım kaydı yok. ')+(S.nextKm?`Sonraki bakım ${S.nextKm} kilometrede. `:'')+(f?`Son yakıt ${f.tl} lira, ${new Date(f.at).toLocaleDateString('tr-TR')}.`:'Yakıt kaydı yok.'));
+}
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let rec=null;
+function listen(){
+  if(rec)return rec.abort();
+  if(!SR)return fallback('Bu modda ses tanıma desteklenmiyor');
+  if(window.speechSynthesis)speechSynthesis.speak(new SpeechSynthesisUtterance('')); /* iOS ses kilidini aç */
+  let resume=!audio.paused,heard=false;audio.pause();
+  rec=new SR();rec.lang='tr-TR';rec.interimResults=false;
+  rec.onresult=e=>{heard=true;const s=e.results[0][0].transcript;
+    if(/durdur|sustur|kapat/i.test(s))resume=false;
+    command(s);toast('Anlaşılan: '+s+' — '+$('toast').textContent,5000)};
+  rec.onerror=e=>{
+    if(['not-allowed','service-not-allowed','audio-capture'].includes(e.error))fallback('Mikrofon kullanılamıyor. İzinleri ve Siri/Dikte ayarını kontrol edin');
+    else if(e.error!=='aborted')toast(e.error==='network'?'Ses tanıma için internet gerekli':'Sizi duyamadım')};
+  rec.onend=()=>{rec=null;$('mic').classList.remove('on');clearTimeout(limit);if(resume)setTimeout(play,heard?2000:300)};
+  const limit=setTimeout(()=>rec&&rec.abort(),8000);
+  try{rec.start();$('mic').classList.add('on')}catch(e){rec.onend();fallback('Mikrofon başlatılamadı')}
+}
+
+/* ---------- Pencereler ---------- */
+const dlg=$('dlg');
+function el(tag,props={},...kids){const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e}
+const btn=(text,onclick)=>el('button',{type:'button',textContent:text,onclick});
+function open(title,...kids){dlg.replaceChildren(el('h2',{textContent:title}),...kids,el('div',{className:'row'},btn('Kapat',()=>dlg.close())));if(!dlg.open)dlg.showModal()}
+/* Form üretici: [anahtar, etiket, tür] */
+function fields(defs,data){
+  const inputs={},nodes=defs.map(([k,l,type])=>{
+    let i;
+    if(type==='area')i=el('textarea',{rows:4});
+    else if(type==='map')i=el('select',{},new Option('Apple Haritalar','apple'),new Option('Google Maps','google'),new Option('Yandex Navi','yandex'));
+    else i=el('input',{type:type==='tel'||type==='date'?type:'text',inputMode:type==='num'?'decimal':type==='tel'?'tel':'text'});
+    i.value=data[k]??'';inputs[k]=i;return el('label',{textContent:l},i)});
+  return{nodes,values:()=>Object.fromEntries(Object.entries(inputs).map(([k,i])=>[k,i.value.trim()]))};
+}
+const parked=()=>speed>10&&!sim?(say('Bunu araç dururken düzenleyin'),false):true;
+function fallback(msg){
+  const i=el('input',{placeholder:'Komutu yazın'});
+  open(msg,el('div',{className:'row'},...['Eve git','Radyoyu aç','Durdur','Park et','Durum'].map(c=>btn(c,()=>{dlg.close();command(c)}))),
+    el('label',{textContent:'Veya yazın (araç dururken)'},i),btn('Uygula',()=>{dlg.close();command(i.value)}));
+}
+function fuelDialog(){
+  if(!parked())return;
+  const f=fields([['tl','Tutar (TL)','num'],['lt','Litre','num'],['km','Güncel KM','num']],{});
+  open('Yakıt',...f.nodes,btn('Depoyu doldurdum',()=>{filled();dlg.close()}),btn('Kaydet',()=>{
+    const v=f.values(),n=x=>parseFloat(x.replace(',','.'))||0;
+    if(!n(v.tl))return toast('Tutar girin');
+    S.fuel.unshift({at:Date.now(),tl:n(v.tl),lt:n(v.lt),km:n(v.km)});if(n(v.km))S.odo=n(v.km);save();refresh();fuelDialog()}),
+    ...S.fuel.map((x,i)=>el('div',{className:'card item'},
+      el('span',{textContent:`${new Date(x.at).toLocaleString('tr-TR',{dateStyle:'short',timeStyle:'short'})}, ${x.tl} TL${x.lt?', '+x.lt+' L':''}${x.km?', '+x.km+' km':''}`}),
+      btn('Sil',()=>{S.fuel.splice(i,1);save();fuelDialog()}))));
+}
+const CAR=[['plate','Plaka'],['lastKm','Son bakım KM','num'],['nextKm','Sonraki bakım KM','num'],['tire','Lastik basıncı (kapı etiketindeki değer)'],['phone','Acil durum telefonu','tel']];
+const APP=[['home','Ev adresi veya enlem,boylam'],['work','İş adresi veya enlem,boylam'],['map','Harita uygulaması','map'],['places','Kayıtlı konumlar (her satır: Ad | adres)','area'],['radios','Radyolar (her satır: Ad | yayın URL’si, https)','area']];
+function form(title,defs,...extra){
+  if(!parked())return;
+  const f=fields(defs,S);
+  open(title,...f.nodes,btn('Kaydet',()=>{const old=S.radios;Object.assign(S,f.values());save();refresh();if(S.radios!==old){stop();loadRadios()}dlg.close();toast('Kaydedildi')}),...extra);
+}
+
+/* ---------- Olaylar ---------- */
+document.querySelectorAll('[data-nav]').forEach(b=>b.onclick=()=>go(b.dataset.nav));
+$('places').onclick=()=>{const p=lines(S.places);open('Kayıtlı konumlar',...(p.length?p.map(([n,a])=>el('div',{className:'row'},btn(n,()=>{dlg.close();openMap(a)}))):[el('p',{textContent:'Henüz konum yok. Ayarlar’dan ekleyin.'})]))};
+$('park').onclick=park;$('walk').onclick=walk;$('mic').onclick=listen;
+$('play').onclick=()=>audio.paused?play():stop();
+$('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1);
+$('station').onchange=e=>{S.station=+e.target.value;save();play()};
+$('vol').oninput=e=>{audio.volume=S.vol=+e.target.value;save()};
+$('fuel').onclick=fuelDialog;
+$('info').onclick=()=>form('Araç ve bakım',CAR,...(S.phone?[btn('Acil numarayı ara',()=>location.href='tel:'+S.phone.replace(/[^\d+]/g,''))]:[]),btn('Durumu sesli oku',status));
+$('settings').onclick=()=>form('Ayarlar',[...APP,...CAR],btn('Test modunu aç/kapat',()=>{dlg.close();toggleSim()}));
+
+/* ---------- Hatırlatıcılar ---------- */
+for(const[k,v]of Object.entries({odo:'',range:'500',sinceFull:0,nextDate:'',inspect:'',insure:'',oilDays:'14',tireDays:'30',oilChk:0,tireChk:0}))if(S[k]===undefined)S[k]=v;
+CAR.push(['odo','Güncel KM (ara sıra göstergeden düzeltin)','num'],['range','Dolu depoyla gidilen KM','num'],['nextDate','Sonraki bakım tarihi','date'],['inspect','Muayene bitiş tarihi','date'],['insure','Trafik sigortası bitiş tarihi','date'],['oilDays','Yağ seviyesi kontrol sıklığı (gün)','num'],['tireDays','Lastik basıncı kontrol sıklığı (gün)','num']);
+const DAY=864e5,N=x=>parseFloat(String(x).replace(',','.'))||0;
+const DATES=[['nextDate','Periyodik bakım'],['inspect','Araç muayenesi'],['insure','Trafik sigortası']];
+function filled(){S.sinceFull=0;save();refresh();say('Depo dolu olarak kaydedildi')}
+function alerts(){
+  const a=[],range=N(S.range),left=Math.round(range-S.sinceFull);
+  if(range&&left<=range*.2)a.push({id:'fuel',text:`Yakıt alın, tahmini ${Math.max(left,0)} kilometre kaldı`,ok:filled});
+  const d=Math.round(N(S.nextKm)-N(S.odo));
+  if(N(S.odo)&&N(S.nextKm)&&d<=1000)a.push({id:'km',text:d>0?`Yağ ve bakıma ${d} kilometre kaldı`:`Yağ ve bakım ${-d} kilometre gecikti`});
+  for(const[k,name]of DATES){if(!S[k])continue;
+    const g=Math.ceil((new Date(S[k]+'T23:59')-Date.now())/DAY)-1;
+    if(g<=15)a.push({id:k,text:g<0?`${name} tarihi geçti`:`${name} için ${g} gün kaldı`})}
+  for(const[k,every,text]of[['oilChk','oilDays','Motor yağı seviyesini kontrol edin'],['tireChk','tireDays','Lastik basıncını kontrol edin']])
+    if(N(S[every])&&Date.now()-S[k]>=N(S[every])*DAY)a.push({id:k,text,ok:()=>{S[k]=Date.now();save();refresh()}});
+  return a;
+}
+const warn=btn('',showAlerts);warn.style.cssText='background:var(--t);color:#000';$('park').before(warn);
+let known=null;
+function refresh(){
+  const a=alerts();warn.hidden=!a.length;warn.textContent=a.length+' uyarı';
+  if(known){const fresh=a.filter(x=>!known.has(x.id));if(fresh.length)say(fresh.map(x=>x.text).join('. '))}
+  known=new Set(a.map(x=>x.id));
+}
+function showAlerts(){
+  const a=alerts();
+  open('Uyarılar',...a.map(x=>el('div',{className:'card item'},el('span',{textContent:x.text}),...(x.ok?[btn('Yapıldı',()=>{x.ok();showAlerts()})]:[]))),btn('Takvime ekle',calendar));
+}
+/* Uygulama kapalıyken de bildirim için iPhone Takvimi'ne aktarım */
+function calendar(){
+  const ymd=d=>`${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}`;
+  const ev=(id,date,title,rule,before)=>['BEGIN:VEVENT',`UID:egea-${id}`,`DTSTAMP:${new Date().toISOString().replace(/[-:]|\.\d+/g,'')}`,`DTSTART:${ymd(date)}T100000`,'DURATION:PT15M',`SUMMARY:${title}`,...(rule?[rule]:[]),'BEGIN:VALARM','ACTION:DISPLAY',`DESCRIPTION:${title}`,`TRIGGER:${before}`,'END:VALARM','END:VEVENT'];
+  const out=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Egea Kokpit//TR'];
+  for(const[k,name]of DATES)if(S[k])out.push(...ev(k,new Date(S[k]+'T00:00'),name,'','-P7D'));
+  for(const[k,every,name]of[['oil','oilDays','Motor yağı kontrolü'],['tire','tireDays','Lastik basıncı kontrolü']])
+    if(N(S[every]))out.push(...ev(k,new Date(Date.now()+DAY),name,`RRULE:FREQ=DAILY;INTERVAL=${Math.round(N(S[every]))}`,'PT0M'));
+  out.push('END:VCALENDAR');
+  const a=el('a',{href:URL.createObjectURL(new Blob([out.join('\r\n')],{type:'text/calendar'})),download:'egea-bakim.ics'});
+  document.body.append(a);a.click();a.remove();
+}
+/* GPS ile kilometre sayacı (yaklaşık) */
+let last=null,unsaved=0;
+navigator.geolocation?.watchPosition(p=>{
+  const c=p.coords;if(c.accuracy>50)return;
+  if(last){
+    const r=Math.PI/180,x=(c.longitude-last.coords.longitude)*r*Math.cos(c.latitude*r),y=(c.latitude-last.coords.latitude)*r;
+    const km=Math.hypot(x,y)*6371,h=(p.timestamp-last.timestamp)/36e5;
+    if(km<.03)return; /* dururken GPS titremesini sayma */
+    if(h>0&&h<1&&km/h>7&&km/h<200){
+      S.sinceFull+=km;if(N(S.odo))S.odo=(N(S.odo)+km).toFixed(2);
+      if((unsaved+=km)>=.5){unsaved=0;save();refresh()}
+    }
+  }
+  last=p;
+},()=>{},{enableHighAccuracy:true});
+refresh();setInterval(refresh,36e5);
+/* iOS konuşmaya ancak ilk dokunuştan sonra izin verir */
+document.addEventListener('click',()=>{const a=alerts();if(a.length)say(a.map(x=>x.text).join('. '))},{once:true,capture:true});
+
+/* Düğme ikonları */
+const home='M3 11l9-8 9 8M5 10v10h14V10';
+for(const[sel,d]of[['[data-nav=home]',home],['[data-nav=work]','M4 8h16v12H4zM9 8V4h6v4'],['#places','M12 21s7-6 7-11a7 7 0 00-14 0c0 5 7 11 7 11zM12 8v4M10 10h4'],
+['#park','M7 21V3h6a5 5 0 010 10H7'],['#fuel','M5 21V4h9v17M3 21h13M5 10h9M14 8h3l2 2v7a2 2 0 01-4 0'],['#info','M15 4a5 5 0 00-6 6l-6 6 3 3 6-6a5 5 0 006-6l-3 3-3-3z'],
+['#walk','M12 4a1 1 0 100 .1M10 21l2-6-2-3 1-4 4 4h3M15 21l-2-5M8 13l1-4'],['#settings','M4 7h16M4 17h16M9 4v6M15 14v6']])
+  document.querySelector(sel).insertAdjacentHTML('afterbegin',`<svg class="ic" viewBox="0 0 24 24"><path d="${d}"/></svg>`);
+
+/* ---------- Spotify ve YouTube (kendi uygulamalarında açılır) ---------- */
+if(S.music===undefined)S.music='';
+APP.push(['music','Çalma listeleri (her satır: Ad | Spotify veya YouTube bağlantısı)','area']);
+function launch(url,web){
+  stop(); /* radyo ile üst üste çalmasın */
+  location.href=url;
+  setTimeout(()=>{if(document.hidden)return;toast('',8000);$('toast').append(el('a',{href:web,target:'_blank',textContent:'Açılmadıysa web’de aç'}))},1800);
+}
+function openMusic(app,query){
+  const q=encodeURIComponent(query||'');
+  if(app==='spotify')launch(q?'spotify:search:'+q:'spotify:',q?'https://open.spotify.com/search/'+q:'https://open.spotify.com');
+  else launch(q?'youtube://results?search_query='+q:'youtube://',q?'https://www.youtube.com/results?search_query='+q:'https://www.youtube.com');
+}
+function musicMenu(app){
+  const re=app==='spotify'?/^(spotify:|https:\/\/(open\.)?spotify\.)/:/^https:\/\/((www\.|music\.|m\.)?youtube\.com|youtu\.be)\//;
+  const list=lines(S.music).filter(x=>re.test(x[1]));
+  if(!list.length)return openMusic(app);
+  open(app==='spotify'?'Spotify':'YouTube',...list.map(([n,u])=>el('div',{className:'row'},btn(n,()=>{dlg.close();launch(u,u)}))),
+    el('div',{className:'row'},btn('Uygulamayı aç',()=>{dlg.close();openMusic(app)})));
+}
+document.querySelectorAll('[data-music]').forEach(b=>b.onclick=()=>musicMenu(b.dataset.music));
+
+loadRadios();startGPS();keepAwake();
+/* Çevrimdışı açılış için isteğe bağlı sw.js (yoksa sessizce geçilir) */
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
