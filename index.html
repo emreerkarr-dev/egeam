@@ -64,7 +64,7 @@ button{font-size:15px;line-height:1.2}
 dialog::backdrop{background:#000c;backdrop-filter:blur(8px)}
 @keyframes in{from{opacity:0;translate:0 14px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
-#map{position:relative;flex:1;min-height:110px;padding:0;overflow:hidden;display:grid;place-items:center}
+#map{position:relative;flex:1;min-height:120px;padding:0;overflow:hidden;display:grid;place-items:center}
 #map iframe{position:absolute;inset:0;width:100%;height:100%;border:0;pointer-events:none}
 #mapBtn{position:absolute;inset:0;z-index:2;background:transparent;display:flex;align-items:flex-end;justify-content:flex-end;padding:8px;text-shadow:0 0 4px #000,0 0 8px #000}
 #map.big{position:fixed;inset:max(8px,env(safe-area-inset-top)) 8px 8px;z-index:7}
@@ -559,26 +559,110 @@ function stationDialog(){
 }
 $('find').onclick=stationDialog;
 
-/* ---------- Canlı konum haritası (Google Haritalar) ---------- */
-let shown=null;
+/* ---------- Canlı konum haritası (OpenStreetMap karoları, kütüphanesiz) ---------- */
+const Z=16,SIZE=256*2**Z,tiles=new Map();
+const layer=el('div',{className:'tiles'}),me=el('div',{className:'me'}),credit=el('small',{className:'osm',textContent:'© OpenStreetMap'});
+me.innerHTML='<svg viewBox="0 0 24 24"><path d="M12 2l8 19-8-4-8 4z"/></svg>';me.hidden=true;
+$('map').append(layer,me,credit);
+let origin=null,drawn=0;
 function drawMap(){
-  if(!navigator.onLine){$('mapNote').textContent='Harita için internet gerekli';return}
   if(!pos)return;
-  const{latitude:la,longitude:lo}=pos.coords,now=Date.now();
-  if(shown){ /* yalnızca yeterince yol alınınca yenile: titreme ve veri tasarrufu */
-    const m=Math.hypot(la-shown.la,(lo-shown.lo)*Math.cos(la*Math.PI/180))*111320;
-    if(m<100||now-shown.at<8000)return;
-  }
-  shown={la,lo,at:now};
-  const f=el('iframe',{title:'Konum haritası',src:`https://maps.google.com/maps?q=${la},${lo}&z=16&hl=tr&output=embed`});
-  f.style.opacity=0;
-  f.onload=()=>{f.style.opacity=1;$('map').querySelectorAll('iframe').forEach(x=>x!==f&&x.remove());$('mapNote').textContent=''};
-  $('map').append(f);
+  me.classList.toggle('old',Date.now()-pos.timestamp>15000);
+  const box=$('map'),w=box.clientWidth,h=box.clientHeight;
+  const{latitude,longitude,heading}=pos.coords,rad=latitude*Math.PI/180;
+  const x=(longitude+180)/360*SIZE,y=(1-Math.asinh(Math.tan(rad))/Math.PI)/2*SIZE;
+  const key=[pos.timestamp,w,h].join();if(key===drawn)return;drawn=key;
+  /* Başlangıçta veya büyük sıçramada haritayı yeniden kur */
+  const jump=!origin||Math.hypot(x-origin.lx,y-origin.ly)>600;
+  if(!origin||jump){origin={x,y};layer.replaceChildren();tiles.clear()}
+  origin.lx=x;origin.ly=y;
+  const keep=new Set();
+  for(let tx=Math.floor((x-w/2-128)/256);tx<=Math.floor((x+w/2+128)/256);tx++)
+    for(let ty=Math.floor((y-h/2-128)/256);ty<=Math.floor((y+h/2+128)/256);ty++){
+      const id=tx+'/'+ty;keep.add(id);if(tiles.has(id))continue;
+      const img=el('img',{alt:'',src:`https://tile.openstreetmap.org/${Z}/${id}.png`});
+      img.onload=()=>$('mapNote').textContent='';
+      img.onerror=()=>{img.remove();tiles.delete(id);$('mapNote').textContent='Harita yüklenemedi'};
+      img.style.left=tx*256-origin.x+'px';img.style.top=ty*256-origin.y+'px';
+      tiles.set(id,img);layer.append(img);
+    }
+  for(const[id,img]of tiles)if(!keep.has(id)){img.remove();tiles.delete(id)}
+  layer.style.transition=jump?'none':'transform .9s linear';
+  layer.style.transform=`translate(${origin.x-x}px,${origin.y-y}px)`;
+  me.hidden=false;
+  if(heading!=null&&!isNaN(heading)&&speed>3)me.style.rotate=heading+'deg'; /* kuzey yukarıda, ok gidiş yönünde */
 }
-setInterval(drawMap,2000);
+document.head.append(el('style',{textContent:`
+.tiles{position:absolute;left:50%;top:50%}.tiles img{position:absolute;width:256px;height:256px;max-width:none}
+.me{position:absolute;left:calc(50% - 16px);top:calc(50% - 16px);width:32px;height:32px}.me svg{width:100%;height:100%;fill:var(--v);stroke:#000;stroke-width:1.5}
+.me.old svg{fill:#888}.osm{position:absolute;left:6px;bottom:4px;color:#000;background:#fffc;padding:0 4px;border-radius:4px;font-size:10px}
+#mapNote{position:relative;z-index:1}`}));
+setInterval(drawMap,500);
 /* Harita kutusunun tamamı dokunulabilir */
 $('mapBtn').onclick=()=>{const c=pos?.coords;
   openApp(c?`maps://?ll=${c.latitude},${c.longitude}&q=Konumum`:'maps://',c?`https://maps.apple.com/?ll=${c.latitude},${c.longitude}&q=Konumum`:'https://maps.apple.com/')};
+
+/* ---------- 2B / 3B sürüş görünümü (MapLibre + OpenFreeMap). Yüklenemezse düz harita kalır ---------- */
+let gl=null,car=null,d3=S.view3d!==false,head=0,lastFix=0;
+const host=el('div'),canvas=el('div');host.style.cssText='position:absolute;inset:0';canvas.style.cssText='width:100%;height:100%';host.append(canvas);
+const viewBtn=el('button',{type:'button',className:'mapTool'}),bigBtn=el('button',{type:'button',className:'mapTool',textContent:'Büyüt'});
+viewBtn.style.left='6px';bigBtn.style.right='6px';
+const cam=()=>({pitch:d3?62:0,zoom:d3?17.5:16.5,padding:{top:$('map').clientHeight*.35,bottom:0,left:0,right:0}});
+function applyView(){
+  viewBtn.textContent=d3?'2B’ye geç':'3B’ye geç';$('map').classList.toggle('flat',!d3);
+  if(!gl)return;
+  if(gl.getLayer('building-3d'))gl.setLayoutProperty('building-3d','visibility',d3?'visible':'none');
+  gl.easeTo({...cam(),duration:600});
+}
+viewBtn.onclick=()=>{d3=!d3;S.view3d=d3;save();applyView()};
+bigBtn.onclick=()=>{const big=$('map').classList.toggle('big');bigBtn.textContent=big?'✕ Ana sayfa':'Büyüt';setTimeout(()=>{gl?.resize();gl?.easeTo({...cam(),duration:0})},50)};
+function load3D(){
+  if(gl||!navigator.onLine)return;
+  const base='https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.';
+  document.head.append(el('link',{rel:'stylesheet',href:base+'css'}));
+  document.head.append(el('script',{src:base+'js',onload:()=>{
+    try{
+      $('map').append(host);
+      const c=pos?.coords;
+      const m=new maplibregl.Map({container:canvas,style:'https://tiles.openfreemap.org/styles/liberty',center:c?[c.longitude,c.latitude]:[34.16,39.146],zoom:16,interactive:false,attributionControl:false});
+      m.on('load',()=>{gl=m;lastFix=0;$('map').classList.add('gl');$('mapNote').textContent='';
+        car=el('div',{className:'car',innerHTML:'<svg viewBox="0 0 40 64"><rect x="3" y="3" width="34" height="58" rx="13" fill="#00D2FF" stroke="#001018" stroke-width="3"/><path d="M9 19q11-7 22 0l-3 9H12zM12 42h16l2 9H10z" fill="#062530"/><path d="M8 7h7M25 7h7" stroke="#fff" stroke-width="4"/><path d="M7 58h8M25 58h8" stroke="#ff3b30" stroke-width="4"/></svg>'});
+        host.append(car);applyView()});
+    }catch(e){host.remove()}
+  }}));
+}
+/* GPS titremesini gidermek için arabayı gidiş yönündeki en yakın yola oturt (20 m içinde) */
+function snap(lon,lat){
+  const p=gl.project([lon,lat]),k=Math.cos(lat*Math.PI/180);let best=20,out=[lon,lat];
+  for(const f of gl.queryRenderedFeatures([[p.x-40,p.y-40],[p.x+40,p.y+40]])){
+    if(f.sourceLayer!=='transportation'||['path','rail','transit','ferry'].includes(f.properties.class))continue;
+    const g=f.geometry,lines_=g.type==='LineString'?[g.coordinates]:g.type==='MultiLineString'?g.coordinates:[];
+    for(const l of lines_)for(let i=1;i<l.length;i++){
+      const ax=(l[i-1][0]-lon)*k,ay=l[i-1][1]-lat,dx=(l[i][0]-lon)*k-ax,dy=l[i][1]-lat-ay;
+      const turn=Math.abs((Math.atan2(dx,dy)*180/Math.PI-head+540)%180-90);
+      if(speed>5&&turn<55)continue; /* gidiş yönüne uymayan yan sokağı atla */
+      const t=Math.max(0,Math.min(1,-(ax*dx+ay*dy)/(dx*dx+dy*dy||1))),x=ax+t*dx,y=ay+t*dy,m=Math.hypot(x,y)*111320;
+      if(m<best){best=m;out=[lon+x/k,lat+y]}
+    }
+  }
+  return out;
+}
+setInterval(()=>{
+  if(!gl||!pos)return;
+  car.classList.toggle('old',Date.now()-pos.timestamp>15000);
+  car.style.top=($('map').clientHeight*.675)+'px';
+  if(pos.timestamp===lastFix)return;
+  const first=!lastFix;lastFix=pos.timestamp;const c=pos.coords;
+  if(c.heading!=null&&!isNaN(c.heading)&&speed>3)head=c.heading;
+  gl.easeTo({...cam(),center:snap(c.longitude,c.latitude),bearing:head,duration:first?0:1100,easing:t=>t});
+},300);
+$('map').append(viewBtn,bigBtn);credit.textContent='© OpenStreetMap, OpenFreeMap';
+document.head.append(el('style',{textContent:`
+.mapTool{position:absolute;top:6px;z-index:3;background:#000c;font-size:13px}
+.car{position:absolute;left:50%;width:26px;height:42px;margin:-21px 0 0 -13px;z-index:1;pointer-events:none;transform:perspective(160px) rotateX(48deg) scale(1.25);filter:drop-shadow(0 7px 4px #0009)}
+.flat .car{transform:none}.car.old{filter:grayscale(1)}.big .car{width:40px;height:64px;margin:-32px 0 0 -20px}
+.gl .tiles,.gl .me{display:none}.osm{z-index:1}`}));
+applyView();load3D();addEventListener('online',load3D);
 
 loadRadios();startGPS();keepAwake();
 /* Çevrimdışı açılış için isteğe bağlı sw.js (yoksa sessizce geçilir) */
