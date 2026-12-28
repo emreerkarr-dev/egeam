@@ -676,7 +676,8 @@ function usage(){
   return`${(sum('lt')/d*100).toFixed(1)} L/100 km, ${(sum('tl')/d).toFixed(2)} TL/km`;
 }
 async function backup(){
-  const file=new File([JSON.stringify(S)],'egea-yedek.json',{type:'application/json'});
+  const file=new File([JSON.stringify(S,(k,v)=>k==='gkey'?undefined:v)], /* API anahtarı yedeğe girmez */
+    'egea-yedek.json',{type:'application/json'});
   if(navigator.canShare?.({files:[file]}))return navigator.share({files:[file]}).catch(()=>{});
   const a=el('a',{href:URL.createObjectURL(file),download:file.name});document.body.append(a);a.click();a.remove();
 }
@@ -873,10 +874,28 @@ document.head.append(el('style',{textContent:`
 let route=null,routeBusy=false;
 const banner=el('button',{type:'button',className:'nav',hidden:true,onclick:()=>routeDialog()});
 const getJson=async url=>{const c=new AbortController(),t=setTimeout(()=>c.abort(),10000);try{const r=await fetch(url,{signal:c.signal});if(!r.ok)throw 0;return await r.json()}finally{clearTimeout(t)}};
+/* Arama: koordinat/harita bağlantısı → yakındaki kategori → Photon + Nominatim */
+const norm=t=>t.toLocaleLowerCase('tr-TR').replace(/[çğıöşü]/g,c=>({ç:'c',ğ:'g',ı:'i',ö:'o',ş:'s',ü:'u'})[c]);
+const CATEGORY={eczane:'amenity=pharmacy',benzin:'amenity=fuel',akaryakit:'amenity=fuel',petrol:'amenity=fuel',lpg:'amenity=fuel',hastane:'amenity=hospital',otopark:'amenity=parking',atm:'amenity=atm',cami:'amenity=place_of_worship',restoran:'amenity=restaurant',kafe:'amenity=cafe',market:'shop=supermarket',lastikci:'shop=tyres',tamirci:'shop=car_repair',otel:'tourism=hotel'};
 async function geocode(q){
-  const c=q.match(/^\s*(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)\s*$/);if(c)return[{lat:+c[1],lon:+c[2],display_name:q}];
-  const p=pos?.coords,box=p?`&viewbox=${p.longitude-.5},${p.latitude+.5},${p.longitude+.5},${p.latitude-.5}`:'';
-  return(await getJson('https://nominatim.openstreetmap.org/search?format=json&limit=5&countrycodes=tr&accept-language=tr'+box+'&q='+encodeURIComponent(q))).map(x=>({...x,lat:+x.lat,lon:+x.lon}));
+  const xy=q.match(/(?:[?&](?:ll|q|query|daddr|coordinate|destination)=|@|!3d|^\s*)(-?\d{1,2}\.\d+)(?:,|%2C|!4d|\s+)\s*(-?\d{1,3}\.\d+)/i);
+  if(xy)return[{lat:+xy[1],lon:+xy[2],display_name:`Seçilen nokta (${(+xy[1]).toFixed(5)}, ${(+xy[2]).toFixed(5)})`}];
+  const p=pos?.coords,me=p&&{lat:p.latitude,lon:p.longitude},enc=encodeURIComponent(q);
+  const near=list=>list.map(x=>({...x,m:me?meters(me,x):0}));
+  const cat=CATEGORY[norm(q).replace(/^(en )?yakin(daki)? /,'').replace(/ istasyonu$/,'')];
+  if(cat&&me){
+    const d=await getJson('https://overpass-api.de/api/interpreter?data='+encodeURIComponent(`[out:json][timeout:9];nwr[${cat}](around:15000,${me.lat},${me.lon});out center 60;`));
+    return near(d.elements.map(e=>({lat:e.lat??e.center.lat,lon:e.lon??e.center.lon,display_name:e.tags.name||e.tags.brand||q}))).sort((a,b)=>a.m-b.m).slice(0,10);
+  }
+  const results=await Promise.allSettled([
+    getJson(`https://photon.komoot.io/api/?limit=15&q=${enc}`+(me?`&lat=${me.lat}&lon=${me.lon}`:'')).then(d=>d.features.filter(f=>f.properties.countrycode==='TR').map(f=>{const a=f.properties;
+      return{lat:f.geometry.coordinates[1],lon:f.geometry.coordinates[0],display_name:[a.name,[a.street,a.housenumber].filter(Boolean).join(' '),a.district,a.city,a.state].filter(Boolean).join(', ')}})),
+    getJson('https://nominatim.openstreetmap.org/search?format=json&limit=10&countrycodes=tr&accept-language=tr&q='+enc).then(d=>d.map(x=>({display_name:x.display_name,lat:+x.lat,lon:+x.lon})))]);
+  if(results.every(r=>r.status==='rejected'))throw new Error('arama');
+  const words=norm(q).split(/[\s,]+/).filter(Boolean),all=near(results.flatMap(r=>r.value||[]));
+  for(const x of all)x.score=words.filter(w=>norm(x.display_name).includes(w)).length;
+  all.sort((a,b)=>b.score-a.score||a.m-b.m);
+  return all.filter((x,i)=>!all.slice(0,i).some(y=>meters(x,y)<80)).slice(0,10);
 }
 function turnText(s){
   const{type,modifier='',exit}=s.maneuver;
@@ -916,10 +935,11 @@ function routeDialog(){
   const wide=(t,f)=>{const b=btn(t,f);b.style.cssText='display:block;width:100%;margin-bottom:8px';return b};
   const search=async()=>{const q=input.value.trim();if(!q)return;out.textContent='Aranıyor';
     try{const found=await geocode(q);
-      out.replaceChildren(...found.map(f=>wide(f.display_name,()=>{dlg.close();startRoute(f)})),found.length?'':'Sonuç bulunamadı. Aşağıdan Apple Haritalar’da arayın.');
+      out.replaceChildren(...found.map(f=>wide(f.display_name+(f.m?` · ${(f.m/1000).toFixed(1)} km`:''),()=>pick(f))),found.length?'':'Bulunamadı. Apple veya Google Haritalar’da yeri bulup konum bağlantısını kopyalayın ve buraya yapıştırın, ya da tam ekran haritada o noktaya basılı tutun.');
       out.append(wide('Apple Haritalar’da aç',()=>{dlg.close();openMap(q)}));
     }catch(e){out.replaceChildren('Arama yapılamadı. ',wide('Apple Haritalar’da aç',()=>openMap(q)))}};
-  open('Yol tarifi',el('label',{textContent:'Nereye?'},input),btn('Ara',search),out,
+  const recent=(S.recent||[]).map(f=>wide('↺ '+f.display_name,()=>pick(f)));
+  open('Yol tarifi',el('label',{textContent:'Nereye? (yer adı, “eczane”, adres veya konum bağlantısı)'},input),btn('Ara',search),out,...recent,
     ...(route?[wide('Apple Haritalar’da sesli navigasyon',()=>openMap(route.dest.lat+','+route.dest.lon)),wide('Rotayı bitir',endRoute)]:[]));
 }
 /* Sıradaki dönüş, rotadan sapınca yeniden hesaplama */
@@ -1022,9 +1042,9 @@ document.head.append(el('style',{textContent:`
 .mapRot.r1{bottom:200px}.mapRot.r2{bottom:130px;font-size:15px}.mapRot.r3{bottom:60px}
 #wx{display:block;color:var(--v)}
 .sky{position:absolute;inset:0;z-index:1;pointer-events:none}
-.sky.rain{background:repeating-linear-gradient(105deg,transparent 0 13px,#9cc9ff77 13px 14px,transparent 14px 29px);background-size:120px 120px;animation:rain .35s linear infinite}
+.sky.rain{background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20width%3D%27130%27%20height%3D%27170%27%20fill%3D%27%23cfe8ff%27%20fill-opacity%3D%270.7%27%3E%3Cpath%20transform%3D%27translate%2818%2012%29%20scale%281%29%27%20d%3D%27M0%200C1.6%203.4%202.6%205%202.6%206.6a2.6%202.6%200%2001-5.2%200C-2.6%205-1.6%203.4%200%200z%27/%3E%3Cpath%20transform%3D%27translate%2888%2058%29%20scale%280.8%29%27%20d%3D%27M0%200C1.6%203.4%202.6%205%202.6%206.6a2.6%202.6%200%2001-5.2%200C-2.6%205-1.6%203.4%200%200z%27/%3E%3Cpath%20transform%3D%27translate%2848%20112%29%20scale%280.9%29%27%20d%3D%27M0%200C1.6%203.4%202.6%205%202.6%206.6a2.6%202.6%200%2001-5.2%200C-2.6%205-1.6%203.4%200%200z%27/%3E%3Cpath%20transform%3D%27translate%28112%20140%29%20scale%280.7%29%27%20d%3D%27M0%200C1.6%203.4%202.6%205%202.6%206.6a2.6%202.6%200%2001-5.2%200C-2.6%205-1.6%203.4%200%200z%27/%3E%3C/svg%3E"),url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20width%3D%2790%27%20height%3D%27110%27%20fill%3D%27%23cfe8ff%27%20fill-opacity%3D%270.55%27%3E%3Cpath%20transform%3D%27translate%2822%2030%29%20scale%280.55%29%27%20d%3D%27M0%200C1.6%203.4%202.6%205%202.6%206.6a2.6%202.6%200%2001-5.2%200C-2.6%205-1.6%203.4%200%200z%27/%3E%3Cpath%20transform%3D%27translate%2866%2082%29%20scale%280.45%29%27%20d%3D%27M0%200C1.6%203.4%202.6%205%202.6%206.6a2.6%202.6%200%2001-5.2%200C-2.6%205-1.6%203.4%200%200z%27/%3E%3C/svg%3E");animation:rain .9s linear infinite}
 .sky.snow{background:radial-gradient(circle at 20% 30%,#fff 0 2px,transparent 3px),radial-gradient(circle at 70% 60%,#fff 0 3px,transparent 4px),radial-gradient(circle at 45% 85%,#fffc 0 2px,transparent 3px);background-size:70px 90px,110px 130px,55px 70px;animation:snow 6s linear infinite}
-@keyframes rain{to{background-position:-32px 120px}}
+@keyframes rain{from{background-position:0 0,0 0}to{background-position:0 170px,0 110px}}
 @keyframes snow{to{background-position:30px 90px,-20px 130px,15px 70px}}`}));
 
 /* Küçük kutuda yol görünsün: yalnızca Büyüt ve Rota kalır, diğerleri tam ekranda */
@@ -1122,6 +1142,91 @@ function plantTrees(){
   gl.getSource('trees').setData({type:'FeatureCollection',features});
 }
 setInterval(plantTrees,2000);
+
+/* Seçilen hedefi son aramalara ekleyip rotayı başlatır */
+function pick(f){
+  S.recent=[{lat:f.lat,lon:f.lon,display_name:f.display_name},...(S.recent||[]).filter(x=>x.display_name!==f.display_name)].slice(0,4);
+  save();dlg.close();startRoute(f);
+}
+/* Tam ekran haritada bir noktaya basılı tutunca oraya rota */
+let hold=null,holdAt=null;
+$('mapBtn').addEventListener('touchstart',e=>{
+  clearTimeout(hold);if(e.touches.length!==1||!gl||!$('map').classList.contains('big'))return;
+  const t=e.touches[0],r=$('map').getBoundingClientRect();holdAt={x:t.clientX,y:t.clientY};
+  hold=setTimeout(()=>{if(!parked())return;pinched=Date.now();holding=false;const c=gl.unproject([holdAt.x-r.left,holdAt.y-r.top]);
+    const f={lat:c.lat,lon:c.lng,display_name:`Haritadan seçilen nokta (${c.lat.toFixed(5)}, ${c.lng.toFixed(5)})`};
+    open('Buraya gidilsin mi?',el('p',{textContent:f.display_name}),btn('Rota çiz',()=>pick(f)))},700);
+},{passive:true});
+$('mapBtn').addEventListener('touchmove',e=>{const t=e.touches[0];if(e.touches.length>1||Math.hypot(t.clientX-holdAt?.x,t.clientY-holdAt?.y)>10)clearTimeout(hold)},{passive:true});
+for(const ev of['touchend','touchcancel'])$('mapBtn').addEventListener(ev,()=>clearTimeout(hold),{passive:true});
+
+/* ---------- Google arama ve rota ekranı (anahtar varsa). Sonuçlar yalnızca Google haritasında gösterilir ---------- */
+if(S.gkey===undefined)S.gkey='';
+APP.push(['gkey','Google Maps API anahtarı (yalnızca bu telefonda saklanır)']);
+let gReady=null,gMap=null,gMe=null,gShapes=[],gDest=null;
+const gBox=el('div',{className:'gbox'}),gInput=el('input',{placeholder:'Nereye?'}),gList=el('div',{className:'glist'}),gCanvas=el('div',{className:'gmap'}),gInfo=el('div',{className:'ginfo'});
+gInput.onkeydown=e=>{if(e.key==='Enter'){gInput.blur();gSearch(gInput.value)}};
+const gStart=btn('Google Haritalar’da başlat',()=>{const d=`${gDest.lat},${gDest.lng}`;openApp(`comgooglemaps://?daddr=${d}&directionsmode=driving`,`https://www.google.com/maps/dir/?api=1&destination=${d}&travelmode=driving`)});
+gStart.hidden=true;
+gBox.append(el('div',{className:'row ghead'},gInput,btn('Ara',()=>gSearch(gInput.value)),btn('Ücretsiz arama',()=>{gBox.hidden=true;routeDialog()}),btn('✕ Ana sayfa',()=>gBox.hidden=true)),
+  el('div',{className:'gbody'},gList,gCanvas),el('div',{className:'row gfoot'},gInfo,gStart));
+gBox.hidden=true;document.body.append(gBox);
+const here=()=>pos?{lat:pos.coords.latitude,lng:pos.coords.longitude}:null;
+function gLoad(){
+  return gReady||=new Promise((ok,fail)=>{
+    window.gm_authFailure=()=>{gInfo.textContent='Anahtar reddedildi: kısıtlamaları ve faturalandırmayı kontrol edin'};
+    window.egeaMapsReady=ok;
+    document.head.append(el('script',{src:`https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(S.gkey)}&loading=async&language=tr&region=TR&callback=egeaMapsReady`,onerror:()=>{gReady=null;fail()}}));
+  }).then(async()=>{
+    const{Map}=await google.maps.importLibrary('maps');
+    gMap=new Map(gCanvas,{center:here()||{lat:39.146,lng:34.16},zoom:14,disableDefaultUI:true,zoomControl:true,gestureHandling:'greedy'});
+  });
+}
+const gClear=()=>{gShapes.forEach(x=>x.setMap(null));gShapes=[];gStart.hidden=true};
+async function gOpen(){gBox.hidden=false;try{await gLoad()}catch(e){gInfo.textContent='Google Haritalar yüklenemedi'}}
+async function gSearch(q){
+  if(!q?.trim())return;await gOpen();if(!gMap)return;
+  gClear();gList.replaceChildren();gInfo.textContent='Aranıyor';
+  try{
+    const{Place}=await google.maps.importLibrary('places'),me=here();
+    const{places}=await Place.searchByText({textQuery:q,fields:['displayName','formattedAddress','location'],language:'tr',region:'tr',maxResultCount:8,...(me?{locationBias:me}:{})});
+    gInfo.textContent=places.length?'Bir sonuç seçin':'Sonuç bulunamadı';
+    const bounds=new google.maps.LatLngBounds();
+    places.forEach((p,i)=>{
+      gList.append(btn(`${i+1}. ${p.displayName} · ${p.formattedAddress||''}`,()=>gRoute(p)));
+      gShapes.push(new google.maps.Marker({map:gMap,position:p.location,label:String(i+1),title:p.displayName}));bounds.extend(p.location);
+    });
+    if(places.length)gMap.fitBounds(bounds);
+  }catch(e){gInfo.textContent='Arama başarısız: Places API (New) açık mı?'}
+}
+async function gRoute(place){
+  const me=here();if(!me)return gInfo.textContent='Konum bekleniyor';
+  gInfo.textContent='Rota hesaplanıyor';
+  try{
+    const{Route}=await google.maps.importLibrary('routes');
+    const{routes}=await Route.computeRoutes({origin:me,destination:place.location,travelMode:'DRIVING',routingPreference:'TRAFFIC_AWARE',fields:['path','distanceMeters','durationMillis','viewport']});
+    const r=routes[0];gClear();gList.replaceChildren();
+    gShapes=r.createPolylines();gShapes.forEach(l=>l.setMap(gMap));
+    gShapes.push(new google.maps.Marker({map:gMap,position:place.location,title:place.displayName}));
+    if(r.viewport)gMap.fitBounds(r.viewport);
+    gDest={lat:place.location.lat(),lng:place.location.lng()};gStart.hidden=false;
+    const text=`${place.displayName}: ${(r.distanceMeters/1000).toFixed(1)} km, yaklaşık ${Math.round(r.durationMillis/60000)} dakika`;
+    gInfo.textContent=text;say(text);
+  }catch(e){gInfo.textContent='Rota alınamadı: Routes API açık mı?'}
+}
+/* Canlı konum noktası */
+setInterval(()=>{
+  const me=here();if(!gMap||gBox.hidden||!me)return;
+  if(!gMe)gMe=new google.maps.Marker({map:gMap,zIndex:999,icon:{path:google.maps.SymbolPath.CIRCLE,scale:9,fillColor:'#00D2FF',fillOpacity:1,strokeColor:'#fff',strokeWeight:3}});
+  gMe.setPosition(me);if(speed>10&&!gStart.hidden)gMap.panTo(me);
+},1000);
+const freeRoute=voiceRoute;
+goBtn.onclick=()=>{if(!S.gkey)return routeDialog();if(parked())gOpen()};
+voiceRoute=(q,stopIt)=>S.gkey&&!stopIt?(q?gSearch(q):gOpen()):freeRoute(q,stopIt);
+document.head.append(el('style',{textContent:`
+.gbox{position:fixed;inset:0;z-index:8;background:#000;display:flex;flex-direction:column;gap:6px;padding:max(6px,env(safe-area-inset-top)) max(6px,env(safe-area-inset-right)) max(6px,env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left))}
+.gbox[hidden]{display:none}.ghead,.gfoot{flex:none;align-items:center}.ghead input{flex:3}
+.gbody{flex:1;display:flex;gap:6px;min-height:0}.glist{width:38%;overflow:auto}.glist:empty{display:none}.glist button{display:block;width:100%;margin-bottom:6px;text-align:left;font-size:13px}.gmap{flex:1;border-radius:14px}`}));
 
 loadRadios();startGPS();keepAwake();
 /* Çevrimdışı açılış için isteğe bağlı sw.js (yoksa sessizce geçilir) */
