@@ -676,8 +676,7 @@ function usage(){
   return`${(sum('lt')/d*100).toFixed(1)} L/100 km, ${(sum('tl')/d).toFixed(2)} TL/km`;
 }
 async function backup(){
-  const file=new File([JSON.stringify(S,(k,v)=>k==='gkey'?undefined:v)], /* API anahtarı yedeğe girmez */
-    'egea-yedek.json',{type:'application/json'});
+  const file=new File([JSON.stringify(S)],'egea-yedek.json',{type:'application/json'});
   if(navigator.canShare?.({files:[file]}))return navigator.share({files:[file]}).catch(()=>{});
   const a=el('a',{href:URL.createObjectURL(file),download:file.name});document.body.append(a);a.click();a.remove();
 }
@@ -1160,73 +1159,8 @@ $('mapBtn').addEventListener('touchstart',e=>{
 $('mapBtn').addEventListener('touchmove',e=>{const t=e.touches[0];if(e.touches.length>1||Math.hypot(t.clientX-holdAt?.x,t.clientY-holdAt?.y)>10)clearTimeout(hold)},{passive:true});
 for(const ev of['touchend','touchcancel'])$('mapBtn').addEventListener(ev,()=>clearTimeout(hold),{passive:true});
 
-/* ---------- Google arama ve rota ekranı (anahtar varsa). Sonuçlar yalnızca Google haritasında gösterilir ---------- */
-if(S.gkey===undefined)S.gkey='';
-APP.push(['gkey','Google Maps API anahtarı (yalnızca bu telefonda saklanır)']);
-let gReady=null,gMap=null,gMe=null,gShapes=[],gDest=null;
-const gBox=el('div',{className:'gbox'}),gInput=el('input',{placeholder:'Nereye?'}),gList=el('div',{className:'glist'}),gCanvas=el('div',{className:'gmap'}),gInfo=el('div',{className:'ginfo'});
-gInput.onkeydown=e=>{if(e.key==='Enter'){gInput.blur();gSearch(gInput.value)}};
-const gStart=btn('Google Haritalar’da başlat',()=>{const d=`${gDest.lat},${gDest.lng}`;openApp(`comgooglemaps://?daddr=${d}&directionsmode=driving`,`https://www.google.com/maps/dir/?api=1&destination=${d}&travelmode=driving`)});
-gStart.hidden=true;
-gBox.append(el('div',{className:'row ghead'},gInput,btn('Ara',()=>gSearch(gInput.value)),btn('Ücretsiz arama',()=>{gBox.hidden=true;routeDialog()}),btn('✕ Ana sayfa',()=>gBox.hidden=true)),
-  el('div',{className:'gbody'},gList,gCanvas),el('div',{className:'row gfoot'},gInfo,gStart));
-gBox.hidden=true;document.body.append(gBox);
-const here=()=>pos?{lat:pos.coords.latitude,lng:pos.coords.longitude}:null;
-function gLoad(){
-  return gReady||=new Promise((ok,fail)=>{
-    window.gm_authFailure=()=>{gInfo.textContent='Anahtar reddedildi: kısıtlamaları ve faturalandırmayı kontrol edin'};
-    window.egeaMapsReady=ok;
-    document.head.append(el('script',{src:`https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(S.gkey)}&loading=async&language=tr&region=TR&callback=egeaMapsReady`,onerror:()=>{gReady=null;fail()}}));
-  }).then(async()=>{
-    const{Map}=await google.maps.importLibrary('maps');
-    gMap=new Map(gCanvas,{center:here()||{lat:39.146,lng:34.16},zoom:14,disableDefaultUI:true,zoomControl:true,gestureHandling:'greedy'});
-  });
-}
-const gClear=()=>{gShapes.forEach(x=>x.setMap(null));gShapes=[];gStart.hidden=true};
-async function gOpen(){gBox.hidden=false;try{await gLoad()}catch(e){gInfo.textContent='Google Haritalar yüklenemedi'}}
-async function gSearch(q){
-  if(!q?.trim())return;await gOpen();if(!gMap)return;
-  gClear();gList.replaceChildren();gInfo.textContent='Aranıyor';
-  try{
-    const{Place}=await google.maps.importLibrary('places'),me=here();
-    const{places}=await Place.searchByText({textQuery:q,fields:['displayName','formattedAddress','location'],language:'tr',region:'tr',maxResultCount:8,...(me?{locationBias:me}:{})});
-    gInfo.textContent=places.length?'Bir sonuç seçin':'Sonuç bulunamadı';
-    const bounds=new google.maps.LatLngBounds();
-    places.forEach((p,i)=>{
-      gList.append(btn(`${i+1}. ${p.displayName} · ${p.formattedAddress||''}`,()=>gRoute(p)));
-      gShapes.push(new google.maps.Marker({map:gMap,position:p.location,label:String(i+1),title:p.displayName}));bounds.extend(p.location);
-    });
-    if(places.length)gMap.fitBounds(bounds);
-  }catch(e){gInfo.textContent='Arama başarısız: Places API (New) açık mı?'}
-}
-async function gRoute(place){
-  const me=here();if(!me)return gInfo.textContent='Konum bekleniyor';
-  gInfo.textContent='Rota hesaplanıyor';
-  try{
-    const{Route}=await google.maps.importLibrary('routes');
-    const{routes}=await Route.computeRoutes({origin:me,destination:place.location,travelMode:'DRIVING',routingPreference:'TRAFFIC_AWARE',fields:['path','distanceMeters','durationMillis','viewport']});
-    const r=routes[0];gClear();gList.replaceChildren();
-    gShapes=r.createPolylines();gShapes.forEach(l=>l.setMap(gMap));
-    gShapes.push(new google.maps.Marker({map:gMap,position:place.location,title:place.displayName}));
-    if(r.viewport)gMap.fitBounds(r.viewport);
-    gDest={lat:place.location.lat(),lng:place.location.lng()};gStart.hidden=false;
-    const text=`${place.displayName}: ${(r.distanceMeters/1000).toFixed(1)} km, yaklaşık ${Math.round(r.durationMillis/60000)} dakika`;
-    gInfo.textContent=text;say(text);
-  }catch(e){gInfo.textContent='Rota alınamadı: Routes API açık mı?'}
-}
-/* Canlı konum noktası */
-setInterval(()=>{
-  const me=here();if(!gMap||gBox.hidden||!me)return;
-  if(!gMe)gMe=new google.maps.Marker({map:gMap,zIndex:999,icon:{path:google.maps.SymbolPath.CIRCLE,scale:9,fillColor:'#00D2FF',fillOpacity:1,strokeColor:'#fff',strokeWeight:3}});
-  gMe.setPosition(me);if(speed>10&&!gStart.hidden)gMap.panTo(me);
-},1000);
-const freeRoute=voiceRoute;
-goBtn.onclick=()=>{if(!S.gkey)return routeDialog();if(parked())gOpen()};
-voiceRoute=(q,stopIt)=>S.gkey&&!stopIt?(q?gSearch(q):gOpen()):freeRoute(q,stopIt);
-document.head.append(el('style',{textContent:`
-.gbox{position:fixed;inset:0;z-index:8;background:#000;display:flex;flex-direction:column;gap:6px;padding:max(6px,env(safe-area-inset-top)) max(6px,env(safe-area-inset-right)) max(6px,env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left))}
-.gbox[hidden]{display:none}.ghead,.gfoot{flex:none;align-items:center}.ghead input{flex:3}
-.gbody{flex:1;display:flex;gap:6px;min-height:0}.glist{width:38%;overflow:auto}.glist:empty{display:none}.glist button{display:block;width:100%;margin-bottom:6px;text-align:left;font-size:13px}.gmap{flex:1;border-radius:14px}`}));
+/* Eski sürümde kaydedilmiş Google anahtarı varsa telefondan silinir */
+if('gkey' in S){delete S.gkey;save()}
 
 loadRadios();startGPS();keepAwake();
 /* Çevrimdışı açılış için isteğe bağlı sw.js (yoksa sessizce geçilir) */
