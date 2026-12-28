@@ -567,7 +567,7 @@ me.innerHTML='<svg viewBox="0 0 24 24"><path d="M12 2l8 19-8-4-8 4z"/></svg>';me
 $('map').append(layer,me,credit);
 let origin=null,drawn=0;
 function drawMap(){
-  if(!pos)return;
+  if(!pos||gl)return;
   me.classList.toggle('old',Date.now()-pos.timestamp>15000);
   const box=$('map'),w=box.clientWidth,h=box.clientHeight;
   const{latitude,longitude,heading}=pos.coords,rad=latitude*Math.PI/180;
@@ -608,11 +608,12 @@ let gl=null,car=null,d3=S.view3d!==false,head=0,lastFix=0;
 const host=el('div'),canvas=el('div');host.style.cssText='position:absolute;inset:0';canvas.style.cssText='width:100%;height:100%';host.append(canvas);
 const viewBtn=el('button',{type:'button',className:'mapTool'}),bigBtn=el('button',{type:'button',className:'mapTool',textContent:'Büyüt'});
 viewBtn.style.left='6px';bigBtn.style.right='6px';
-const cam=()=>({pitch:d3?68:0,zoom:(d3?17.5:16.5)+(S.zoomOff||0),padding:{top:$('map').clientHeight*.35,bottom:0,left:0,right:0}});
+const cam=()=>({pitch:d3?Math.max(0,72+tilt):0,zoom:(d3?19:16.5)+(S.zoomOff||0),padding:{top:$('map').clientHeight*(d3?.6:.35),bottom:0,left:0,right:0}});
 function applyView(){
+  drawCar();
   viewBtn.textContent=d3?'2B’ye geç':'3B’ye geç';$('map').classList.toggle('flat',!d3);
   if(!gl)return;
-  if(gl.getLayer('building-3d'))gl.setLayoutProperty('building-3d','visibility',d3?'visible':'none');
+  showLayers();
   gl.easeTo({...cam(),duration:600});
 }
 viewBtn.onclick=()=>{d3=!d3;S.view3d=d3;save();applyView()};
@@ -651,11 +652,11 @@ function snap(lon,lat){
 setInterval(()=>{
   if(!gl||!pos)return;
   car.classList.toggle('old',Date.now()-pos.timestamp>15000);
-  car.style.top=($('map').clientHeight*.675)+'px';
+  car.style.top=($('map').clientHeight*(d3?.8:.675))+'px';
   if(pos.timestamp===lastFix)return;
   const first=!lastFix;lastFix=pos.timestamp;const c=pos.coords;
   if(c.heading!=null&&!isNaN(c.heading)&&speed>3)head=c.heading;
-  gl.easeTo({...cam(),center:snap(c.longitude,c.latitude),bearing:head,duration:first?0:1100,easing:t=>t});
+  gl.easeTo({...cam(),center:snap(c.longitude,c.latitude),bearing:head+orbit,duration:first?0:1100,easing:t=>t});
 },300);
 $('map').append(viewBtn,bigBtn);credit.textContent='© OpenStreetMap, OpenFreeMap';
 document.head.append(el('style',{textContent:`
@@ -716,7 +717,7 @@ function onTurn(e){
   if(Math.abs(diff)<1.5||now-turnAt<100)return; /* titremeyi süz */
   turnAt=now;head=(head+diff*.5+360)%360;drawHud();
   me.style.rotate=head+'deg';
-  if(gl&&pos)gl.easeTo({...cam(),center:snap(pos.coords.longitude,pos.coords.latitude),bearing:head,duration:150,easing:t=>t});
+  if(gl&&pos)gl.easeTo({...cam(),center:snap(pos.coords.longitude,pos.coords.latitude),bearing:head+orbit,duration:150,easing:t=>t});
 }
 async function startCompass(){
   if(compassOn||!window.DeviceOrientationEvent)return;
@@ -776,9 +777,19 @@ if(S.carColor===undefined)S.carColor='#c9cdd3';
 APP.push(['carColor','Araç rengi','color']);
 function drawCar(){
   if(!car)return;
+  const behind=d3&&Math.abs(orbit)<20;car.classList.toggle('rear',behind&&!S.carImg);
+  car.style.transform=behind&&!S.carImg?'none':(d3?'perspective(160px) rotateX(48deg) ':'')+`rotate(${-orbit}deg)`;
   if(S.carImg){car.replaceChildren(el('img',{src:S.carImg,alt:''}));return}
   const c=/^#[0-9a-f]{6}$/i.test(S.carColor)?S.carColor:'#c9cdd3';
-  car.innerHTML=`<svg viewBox="0 0 60 108">
+  if(behind){ /* arkadan görünüş */
+    car.innerHTML=`<svg viewBox="0 0 100 74"><ellipse cx="50" cy="67" rx="46" ry="6" fill="#0006"/>
+<path d="M11 52h14v16q-7 3-14 0zM75 52h14v16q-7 3-14 0z" fill="#0b0d10"/>
+<path d="M24 23Q30 5 39 4h22q9 1 15 19z" fill="${c}" stroke="#111"/><path d="M29 22Q34 9 41 8h18q7 1 12 14z" fill="#16222d"/>
+<path d="M22 22l-12 2v6l10 1zM78 22l12 2v6l-10 1z" fill="${c}" stroke="#111"/>
+<path d="M8 33q3-10 16-11h52q13 1 16 11l1 19q0 9-8 10H15q-8-1-8-10z" fill="${c}" stroke="#111"/>
+<path d="M14 30h72" stroke="#0003" stroke-width="1.5"/><path d="M9 35q11-3 24 1l-3 8q-10 1-20-2zM91 35q-11-3-24 1l3 8q10 1 20-2z" fill="#d11a12"/>
+<path d="M8 52h84q0 9-8 10H16q-8-1-8-10z" fill="#1b1e23"/><rect x="36" y="38" width="28" height="9" rx="1.500" fill="#fff"/><text x="50" y="44.800" font-size="6" text-anchor="middle" fill="#000"></text></svg>`;
+  }else car.innerHTML=`<svg viewBox="0 0 60 108">
 <path d="M9 36l-7 3v6h8zM51 36l7 3v6h-8z" fill="${c}" stroke="#111"/>
 <path d="M30 2C17 2 11 6 9 16L7 40v52c0 9 4 13 11 14h24c7-1 11-5 11-14V40l-2-24C49 6 43 2 30 2z" fill="${c}" stroke="#111" stroke-width="1.5"/>
 <path d="M17 10q-3 14-1 24M43 10q3 14 1 24" fill="none" stroke="#0004"/>
@@ -798,20 +809,33 @@ function carPhoto(){
     btn('Varsayılan sedana dön',()=>{delete S.carImg;save();drawCar();dlg.close()}));
 }
 $('settings').onclick=()=>form('Ayarlar',[...APP,...CAR],btn('Araç görseli seç',carPhoto),btn('Yedek al',backup),btn('Yedekten yükle',restore),btn('Test modunu aç/kapat',()=>{dlg.close();toggleSim()}));
+/* Yol katmanları: kaldırım, bordür, asfalt, çizgiler. Genişlikler zoom 19'da yaklaşık gerçek ölçekte piksel */
+function roadLayers(night){
+  const byClass=(k=1,add=0)=>['match',['get','class'],['motorway','trunk','primary'],120*k+add,['secondary','tertiary'],90*k+add,['service'],32*k+add,60*k+add];
+  const width=(k,add)=>['interpolate',['exponential',2],['zoom'],14,byClass(k/32,add/32),19,byClass(k,add),21,byClass(k*4,add*4)];
+  const fixed=w=>['interpolate',['exponential',2],['zoom'],14,w/32,19,w,21,w*4];
+  const roads=['motorway','trunk','primary','secondary','tertiary','minor','service'],main=roads.slice(0,5);
+  const line=(id,classes,color,w,extra={},cap='round')=>({id,type:'line',source:'openmaptiles','source-layer':'transportation',minzoom:14,
+    filter:['all',['in',['get','class'],['literal',classes]],['!=',['get','brunnel'],'tunnel']],layout:{'line-cap':cap,'line-join':'round'},paint:{'line-color':color,'line-width':w,...extra}});
+  return[line('walk',roads,night?'#4b4f55':'#b9b3a7',width(1,44)),line('kerb',roads,night?'#8b9097':'#f2efe6',width(1,8)),
+    line('asphalt',roads,night?'#23262c':'#4a4e55',width(1,0)),line('mid-main',main,'#f2b91f',fixed(3),{},'butt'),
+    line('edge',main,'#e8e8e0',fixed(2),{'line-gap-width':width(1,-14)},'butt'),line('mid-side',['minor'],'#e8e8e0',fixed(2),{'line-dasharray':[10,12]},'butt')];
+}
 /* ---------- Gerçekçi harita: asfalt, kaldırım, şerit çizgisi, gökyüzü, gölgeli binalar ---------- */
 function realistic(m){
   const h=new Date().getHours(),night=h>=19||h<7,set=(f)=>{try{f()}catch(e){}};
-  set(()=>m.setMaxPitch(72));
-  for(const l of m.getStyle().layers){
-    if(l.type==='background')set(()=>m.setPaintProperty(l.id,'background-color',night?'#1b211d':'#dcd8cc'));
-    if(l.type!=='line'||l['source-layer']!=='transportation'||/rail|path|ferry|pedestrian/.test(l.id))continue;
-    set(()=>m.setPaintProperty(l.id,'line-color',/casing/.test(l.id)?(night?'#6b7078':'#f4f4ee'):(night?'#2b2f36':'#5b5f66')));
-  }
-  set(()=>m.addLayer({id:'lane',type:'line',source:'openmaptiles','source-layer':'transportation',minzoom:15,
-    filter:['in',['get','class'],['literal',['motorway','trunk','primary','secondary','tertiary']]],
-    paint:{'line-color':'#f5f1d8','line-width':['interpolate',['linear'],['zoom'],15,.8,19,3],'line-dasharray':[4,4]}}));
-  set(()=>{m.setPaintProperty('building-3d','fill-extrusion-color',['interpolate',['linear'],['coalesce',['get','render_height'],6],0,night?'#39404c':'#d9cbb8',20,night?'#465064':'#c4b7a8',80,night?'#5a6a86':'#a9b6c4']);
-    m.setPaintProperty('building-3d','fill-extrusion-vertical-gradient',true);m.setPaintProperty('building-3d','fill-extrusion-opacity',.95)});
+  /* uzak ufukta çizilmeyen alan siyah kalmasın */
+  host.style.background=night?'linear-gradient(#050a18,#26324d 24%,#18211c 42%)':'linear-gradient(#6fb4ef,#dceefb 24%,#cfd6bd 42%)';
+  set(()=>m.setMaxPitch(80));
+  set(()=>{for(const l of m.getStyle().layers)if(l.type==='background')m.setPaintProperty(l.id,'background-color',night?'#18211c':'#cfd6bd')});
+  for(const l of roadLayers(night))set(()=>m.addLayer(l,m.getLayer('building-3d')?'building-3d':undefined));
+  set(()=>{const pal=night?['#3a4250','#454052','#35454a','#4a4644','#3d4a63']:['#e8d5bd','#d9a58c','#c9d3dc','#efe6d2','#b9c4ae'];
+    m.setPaintProperty('building-3d','fill-extrusion-color',['match',['%',['to-number',['id'],0],5],0,pal[0],1,pal[1],2,pal[2],3,pal[3],pal[4]]);
+    m.setPaintProperty('building-3d','fill-extrusion-vertical-gradient',true);m.setPaintProperty('building-3d','fill-extrusion-opacity',.75); /* yolu kapatmasın diye yarı saydam */
+    /* çatı kenarı: bina üstünde ince, farklı renkli bir kapak */
+    m.addLayer({id:'roof',type:'fill-extrusion',source:'openmaptiles','source-layer':'building',minzoom:15,paint:{'fill-extrusion-opacity':.6,'fill-extrusion-color':night?'#232833':'#8d6f63',
+      'fill-extrusion-base':['coalesce',['get','render_height'],6],'fill-extrusion-height':['+',['coalesce',['get','render_height'],6],.7]}})});
+  set(()=>facades(m,night));
   set(()=>m.setLight({anchor:'map',position:[1.4,210,40],intensity:.45}));
   set(()=>m.setSky({'sky-color':night?'#050a18':'#6fb4ef','horizon-color':night?'#26324d':'#dceefb','fog-color':night?'#1b211d':'#e6e8e4','sky-horizon-blend':.6,'horizon-fog-blend':.6,'fog-ground-blend':.75}));
 }
@@ -867,7 +891,7 @@ function drawRoute(){
   const data={type:'Feature',properties:{},geometry:route?route.line:{type:'LineString',coordinates:[]}};
   if(gl.getSource('route'))return gl.getSource('route').setData(data);
   gl.addSource('route',{type:'geojson',data});
-  gl.addLayer({id:'route',type:'line',source:'route',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#00D2FF','line-width':9,'line-opacity':.85}});
+  gl.addLayer({id:'route',type:'line',source:'route',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#00D2FF','line-width':14,'line-opacity':.8}},gl.getLayer('building-3d')?'building-3d':undefined);
 }
 async function startRoute(dest,quiet){
   if(!pos)return say('Önce konum alınmalı');
@@ -923,6 +947,181 @@ document.head.append(el('style',{textContent:`
 .mapZoom[aria-label]{font-size:32px}.mapZoom{font-size:15px}
 .nav{flex:none;background:var(--v);color:#000;font-size:18px;font-weight:700}
 .nav[hidden]{display:none}.nav:not([hidden])+.top{display:none}`}));
+
+document.head.append(el('style',{textContent:'.car.rear{width:78px;height:58px;margin:-34px 0 0 -39px;transform:none}.big .car.rear{width:170px;height:126px;margin:-76px 0 0 -85px}'}));
+
+/* ---------- Arabanın etrafında döndürme: parmakla sürükle, iki parmakla çevir veya düğmeler ---------- */
+var orbit=0,tilt=0;let orbitAt=0;
+function setOrbit(deg){
+  orbit=((deg+540)%360)-180;orbitAt=Date.now();drawCar();
+  if(gl)gl.jumpTo({...cam(),bearing:head+orbit});
+}
+let drag=null,twist=null;
+const angle=e=>Math.atan2(e.touches[1].clientY-e.touches[0].clientY,e.touches[1].clientX-e.touches[0].clientX)*180/Math.PI;
+$('mapBtn').addEventListener('touchstart',e=>{
+  if(e.touches.length===1){drag={x:e.touches[0].clientX,y:e.touches[0].clientY,o:orbit,t:tilt,on:false};twist=null}
+  else if(e.touches.length===2){drag=null;twist={a:angle(e),o:orbit}}
+},{passive:true});
+$('mapBtn').addEventListener('touchmove',e=>{
+  if(twist&&e.touches.length===2){const d=((angle(e)-twist.a+540)%360)-180;if(Math.abs(d)>8)setOrbit(twist.o-d)}
+  else if(drag&&e.touches.length===1){const dx=e.touches[0].clientX-drag.x,dy=e.touches[0].clientY-drag.y;if(drag.on||Math.hypot(dx,dy)>10){drag.on=true;pinched=Date.now();tilt=Math.max(-45,Math.min(6,drag.t+dy*.25));setOrbit(drag.o+dx*.6)}}
+},{passive:true});
+/* Sürüşte 15 saniye sonra kamera kendiliğinden arkaya döner */
+let holding=false;
+$('mapBtn').addEventListener('touchstart',()=>holding=true,{passive:true});
+for(const ev of['touchend','touchcancel'])$('mapBtn').addEventListener(ev,e=>{if(!e.touches.length){holding=false;orbitAt=Date.now()}},{passive:true});
+/* Parmağı kaldırdıktan 15 saniye sonra kamera aracın arkasına döner */
+setInterval(()=>{if((orbit||tilt)&&!holding&&Date.now()-orbitAt>15000){orbit=0;tilt=0;drawCar();gl?.easeTo({...cam(),bearing:head,duration:800})}},1000);
+/* Tam ekranda parmak hareketi haritayı yönetir; Apple Haritalar yalnızca sağ alttaki yazıdan açılır */
+$('mapBtn').addEventListener('click',e=>{const r=$('map').getBoundingClientRect();if($('map').classList.contains('big')&&(e.clientX<r.right-160||e.clientY<r.bottom-64))e.stopImmediatePropagation()},true);
+/* ---------- 3B arazi (yükseklik karoları) ---------- */
+if(S.terrain3d===undefined)S.terrain3d='hayır'; /* alçak kamerada tepeler yolu kapatabiliyor */
+APP.push(['terrain3d','3B arazi ve yokuşlar (evet/hayır)']);
+let terrainDone=false;
+setInterval(()=>{
+  if(!gl||terrainDone||S.terrain3d!=='evet')return;terrainDone=true;
+  try{
+    const dem={type:'raster-dem',tiles:['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],encoding:'terrarium',tileSize:256,maxzoom:14};
+    gl.addSource('dem',dem);gl.addSource('shade',dem);
+    gl.addLayer({id:'hills',type:'hillshade',source:'shade',paint:{'hillshade-exaggeration':.35}},gl.getLayer('walk')?'walk':undefined);
+    gl.setTerrain({source:'dem',exaggeration:1.3});
+  }catch(e){}
+},1000);
+/* ---------- Yükseklik, eğim ve hava durumu (Open-Meteo) ---------- */
+const wx=el('small',{id:'wx',textContent:'Hava: konum bekleniyor'});$('clock').parentNode.append(wx);
+const sky=el('div',{className:'sky'});$('map').append(sky);
+let elev='',weather='',wxAt=null,elAt=null,wxState='';
+const show=()=>wx.textContent=[weather,elev].filter(Boolean).join(' · ')||'Hava bilgisi alınamadı';
+async function updateWeather(me){
+  if(wxAt&&Date.now()-wxAt.t<600000&&meters(me,wxAt)<5000)return;
+  wxAt={...me,t:Date.now()};
+  try{
+    const c=(await getJson(`https://api.open-meteo.com/v1/forecast?latitude=${me.lat}&longitude=${me.lon}&current=temperature_2m,weather_code,rain,snowfall`)).current,k=c.weather_code;
+    const state=c.snowfall>0||(k>=71&&k<=77)||k===85||k===86?'snow':c.rain>0||(k>=51&&k<=67)||(k>=80&&k<=82)||k>=95?'rain':'';
+    const name=state==='snow'?'❄️ Kar':state==='rain'?'🌧️ Yağmur':k===45||k===48?'🌫️ Sis':k>=2?'☁️ Bulutlu':'☀️ Açık';
+    weather=`${name} ${Math.round(c.temperature_2m)}°`;
+    sky.className='sky '+state;
+    const next=state||(c.temperature_2m<=3?'ice':'');
+    if(next&&next!==wxState)say({snow:'Kar yağışı var. Takip mesafesini artırın.',rain:'Yağmur var. Yavaşlayın ve takip mesafesini artırın.',ice:'Hava soğuk, buzlanma olabilir.'}[next]);
+    wxState=next;
+  }catch(e){wxAt.t=Date.now()-540000;if(!weather)weather='Hava alınamadı'}
+  show();
+}
+async function updateSlope(me){
+  if(elAt&&(meters(me,elAt)<150||Date.now()-elAt.t<15000))return;
+  elAt={...me,t:Date.now()};
+  const r=head*Math.PI/180,la=me.lat+200*Math.cos(r)/111320,lo=me.lon+200*Math.sin(r)/(111320*Math.cos(me.lat*Math.PI/180));
+  try{
+    const[a,b]=(await getJson(`https://api.open-meteo.com/v1/elevation?latitude=${me.lat},${la}&longitude=${me.lon},${lo}`)).elevation,pct=Math.round((b-a)/2);
+    elev=`${Math.round(a)} m`+(speed>5&&Math.abs(pct)>=2?` ${pct>0?'↗ çıkış':'↘ iniş'} %${Math.abs(pct)}`:'');show();
+  }catch(e){}
+}
+setInterval(()=>{if(!pos||!navigator.onLine)return;const me={lat:pos.coords.latitude,lon:pos.coords.longitude};updateWeather(me);updateSlope(me)},2000);
+document.head.append(el('style',{textContent:`
+.mapRot{display:none;position:absolute;right:6px;z-index:3;background:#000c;font-size:28px;width:72px}.big .mapRot{display:block}
+.mapRot.r1{bottom:200px}.mapRot.r2{bottom:130px;font-size:15px}.mapRot.r3{bottom:60px}
+#wx{display:block;color:var(--v)}
+.sky{position:absolute;inset:0;z-index:1;pointer-events:none}
+.sky.rain{background:repeating-linear-gradient(105deg,transparent 0 13px,#9cc9ff77 13px 14px,transparent 14px 29px);background-size:120px 120px;animation:rain .35s linear infinite}
+.sky.snow{background:radial-gradient(circle at 20% 30%,#fff 0 2px,transparent 3px),radial-gradient(circle at 70% 60%,#fff 0 3px,transparent 4px),radial-gradient(circle at 45% 85%,#fffc 0 2px,transparent 3px);background-size:70px 90px,110px 130px,55px 70px;animation:snow 6s linear infinite}
+@keyframes rain{to{background-position:-32px 120px}}
+@keyframes snow{to{background-position:30px 90px,-20px 130px,15px 70px}}`}));
+
+/* Küçük kutuda yol görünsün: yalnızca Büyüt ve Rota kalır, diğerleri tam ekranda */
+const speedTag=el('div',{className:'spd'});$('map').append(speedTag);
+setInterval(()=>speedTag.textContent=$('speed').textContent+' km/h',500);
+document.head.append(el('style',{textContent:`
+#map:not(.big) .mapZoom[aria-label],#map:not(.big) .hud,#map:not(.big) .mapTool[style*="left"],#map:not(.big) .osm{display:none}
+#map:not(.big) .mapZoom{left:4px!important;font-size:13px}
+.car.rear{width:46px;height:34px;margin:-20px 0 0 -23px}.big .car.rear{width:96px;height:71px;margin:-42px 0 0 -48px}
+.spd{display:none;position:absolute;left:96px;top:6px;z-index:3;background:#000c;border-radius:16px;padding:14px 18px;font-size:30px;font-weight:700}.big .spd{display:block}
+.big #mapNote{display:none}`}));
+
+/* ---------- Cepheler: pencereli üst katlar, kapılı zemin kat (temsili) ---------- */
+function facades(m,night){
+  const pal=['#e8d5bd','#d9a58c','#c9d3dc','#efe6d2','#b9c4ae'];
+  const tile=(wall,door)=>{const c=el('canvas',{width:64,height:64}),g=c.getContext('2d'),box=(col,x,y,w,h)=>{g.fillStyle=col;g.fillRect(x,y,w,h)};
+    box(wall,0,0,64,64);
+    if(night)box('#0009',0,0,64,64);
+    const glass=night?'#ffd873':'#34566e';
+    if(door){box('#fff',3,14,34,38);box(glass,5,16,30,34);box('#fff',19,16,2,34);box('#5a3b28',44,12,15,52);box('#f2c14e',55,38,3,4);box('#0005',0,0,64,6)}
+    else{for(const x of[7,39]){box('#fff',x,12,18,34);box(glass,x+2,14,14,30);box('#fff',x+8,14,2,30);box('#0004',x-2,46,22,3)}box('#0002',0,60,64,4)}
+    return g.getImageData(0,0,64,64)};
+  pal.forEach((col,i)=>{m.addImage('win'+i,tile(col),{pixelRatio:2});m.addImage('door'+i,tile(col,true),{pixelRatio:2})});
+  const pick=n=>['match',['%',['to-number',['id'],0],5],0,n+0,1,n+1,2,n+2,3,n+3,n+4];
+  const top=['coalesce',['get','render_height'],6];
+  m.setPaintProperty('building-3d','fill-extrusion-pattern',pick('win'));
+  m.setPaintProperty('building-3d','fill-extrusion-base',3.2);
+  m.addLayer({id:'ground',type:'fill-extrusion',source:'openmaptiles','source-layer':'building',minzoom:15,paint:{'fill-extrusion-pattern':pick('door'),'fill-extrusion-height':['min',top,3.2],'fill-extrusion-opacity':.75}},'building-3d');
+}
+/* ---------- İsimli yerlerin tabelaları (haritada kayıtlı adlar) ---------- */
+let signs=new Map();
+function drawSigns(){
+  if(!gl||!pos)return;
+  const me={lat:pos.coords.latitude,lon:pos.coords.longitude},near=new Map();
+  if(d3)for(const f of gl.querySourceFeatures('openmaptiles',{sourceLayer:'poi'})){
+    const n=f.properties.name;if(!n||f.geometry.type!=='Point')continue;
+    const[lon,lat]=f.geometry.coordinates,m=meters(me,{lat,lon});
+    if(m<180&&!near.has(n))near.set(n,{lon,lat,m});
+  }
+  const show=new Map([...near].sort((a,b)=>a[1].m-b[1].m).slice(0,8));
+  for(const[n,mk]of signs)if(!show.has(n)){mk.remove();signs.delete(n)}
+  const mpp=40075016*Math.cos(me.lat*Math.PI/180)/(512*2**gl.getZoom());
+  for(const[n,x]of show){
+    const b=gl.getLayer('building-3d')?gl.queryRenderedFeatures(gl.project([x.lon,x.lat]),{layers:['building-3d']})[0]:null;
+    const lift=Math.min(90,((b?.properties.render_height??4)/mpp)*.6);
+    if(!signs.has(n))signs.set(n,new maplibregl.Marker({element:el('div',{className:'sign',textContent:n}),anchor:'bottom'}).setLngLat([x.lon,x.lat]).addTo(gl));
+    signs.get(n).setOffset([0,-lift]);
+  }
+}
+setInterval(drawSigns,1000);
+document.head.append(el('style',{textContent:`.sign{background:#0b3d91;color:#fff;border:2px solid #fff;border-radius:6px;padding:2px 8px;font-size:12px;font-weight:700;max-width:140px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;box-shadow:0 3px 6px #0008}
+#map:not(.big) .sign{font-size:9px;max-width:80px;padding:0 4px}`}));
+
+/* ---------- 2B: yalnızca düz çatılar · 3B: cepheler ve yol kenarı ağaçları ---------- */
+function showLayers(){
+  if(!gl)return;
+  if(!gl.getLayer('roof2d'))gl.addLayer({id:'roof2d',type:'fill',source:'openmaptiles','source-layer':'building',minzoom:14,paint:{
+    'fill-color':['match',['%',['to-number',['id'],0],5],0,'#b5705a',1,'#9a5a4a',2,'#8d8f94',3,'#c08a66','#7f6a62'],'fill-outline-color':'#4a3a34'}});
+  if(!gl.getSource('trees')){
+    gl.addSource('trees',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
+    gl.addLayer({id:'trees',type:'fill-extrusion',source:'trees',paint:{'fill-extrusion-color':['get','c'],'fill-extrusion-base':['get','b'],'fill-extrusion-height':['get','h']}});
+  }
+  for(const[id,on]of[['building-3d',d3],['ground',d3],['roof',d3],['trees',d3],['roof2d',!d3]])
+    if(gl.getLayer(id))gl.setLayoutProperty(id,'visibility',on?'visible':'none');
+}
+/* Ağaçlar süs amaçlıdır: yolların iki yanına aralıklı dizilir, binaların ve yolların üstüne konmaz */
+let treeAt=null;
+function inside([x,y],ring){let r=false;for(let i=0,j=ring.length-1;i<ring.length;j=i++){const[a,b]=ring[i],[c,d]=ring[j];if((b>y)!==(d>y)&&x<(c-a)*(y-b)/(d-b)+a)r=!r}return r}
+function plantTrees(){
+  if(!gl||!pos||!d3||!gl.getSource('trees'))return;
+  const me={lat:pos.coords.latitude,lon:pos.coords.longitude};
+  if(treeAt&&meters(me,treeAt)<30&&Date.now()-treeAt.t<15000)return;
+  const KY=111320,KX=KY*Math.cos(me.lat*Math.PI/180),xy=([lo,la])=>[(lo-me.lon)*KX,(la-me.lat)*KY],ll=(x,y)=>[me.lon+x/KX,me.lat+y/KY];
+  const half={motorway:9,trunk:9,primary:8,secondary:6.500,tertiary:6,minor:4.500},segs=[],homes=[];
+  for(const f of gl.querySourceFeatures('openmaptiles',{sourceLayer:'transportation'})){
+    const w=half[f.properties.class],g=f.geometry;if(!w||f.properties.brunnel)continue;
+    for(const line of g.type==='LineString'?[g.coordinates]:g.type==='MultiLineString'?g.coordinates:[])
+      for(let i=1;i<line.length;i++)segs.push([xy(line[i-1]),xy(line[i]),w]);
+  }
+  if(!segs.length)return;treeAt={...me,t:Date.now()};
+  for(const f of gl.querySourceFeatures('openmaptiles',{sourceLayer:'building'})){
+    const g=f.geometry;for(const poly of g.type==='Polygon'?[g.coordinates]:g.type==='MultiPolygon'?g.coordinates:[]){const r=poly[0].map(xy);if(Math.hypot(...r[0])<250)homes.push(r)}
+  }
+  const onRoad=(x,y)=>segs.some(([[ax,ay],[bx,by],w])=>{const dx=bx-ax,dy=by-ay,t=Math.max(0,Math.min(1,((x-ax)*dx+(y-ay)*dy)/(dx*dx+dy*dy||1)));return Math.hypot(x-ax-t*dx,y-ay-t*dy)<w+1});
+  const spots=new Map();
+  for(const[[ax,ay],[bx,by],w]of segs){
+    const len=Math.hypot(bx-ax,by-ay);if(!len)continue;const ux=(bx-ax)/len,uy=(by-ay)/len;
+    for(let d=8,n=0;d<len;d+=18,n++){
+      const side=n%2?1:-1,x=ax+ux*d-uy*side*(w+2.500),y=ay+uy*d+ux*side*(w+2.500),m=Math.hypot(x,y);
+      if(m<160&&!onRoad(x,y)&&!homes.some(r=>inside([x,y],r)))spots.set(Math.round(x/8)+','+Math.round(y/8),[x,y,m]);
+    }
+  }
+  const disc=(x,y,r,b,h,c)=>({type:'Feature',properties:{b,h,c},geometry:{type:'Polygon',coordinates:[[0,1,2,3,4,5,6,7,0].map(i=>ll(x+r*Math.cos(i*Math.PI/4),y+r*Math.sin(i*Math.PI/4)))]}});
+  const features=[...spots.values()].sort((a,b)=>a[2]-b[2]).slice(0,140).flatMap(([x,y])=>[disc(x,y,.3,0,2,'#6b4a2f'),disc(x,y,1.800,2,3.500,'#2f7d3b'),disc(x,y,1.300,3.500,4.700,'#3f9a48'),disc(x,y,.6,4.700,5.500,'#58b05a')]);
+  gl.getSource('trees').setData({type:'FeatureCollection',features});
+}
+setInterval(plantTrees,2000);
 
 loadRadios();startGPS();keepAwake();
 /* Çevrimdışı açılış için isteğe bağlı sw.js (yoksa sessizce geçilir) */
