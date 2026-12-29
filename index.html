@@ -633,20 +633,34 @@ function load3D(){
     }catch(e){host.remove()}
   }}));
 }
-/* GPS titremesini gidermek için arabayı gidiş yönündeki en yakın yola oturt (20 m içinde) */
+/* Yön, telefonun pusulasından değil gerçekten kat edilen yoldan hesaplanır */
+let anchor=null,course=null,courseAt=0,roads=[],roadsAt=0;
+const bearingOf=(dx,dy)=>(Math.atan2(dx,dy)*180/Math.PI+360)%360,angleGap=(a,b)=>Math.abs((a-b+540)%360-180);
+function updateCourse(c){
+  if(c.accuracy>40)return;
+  const here={lat:c.latitude,lon:c.longitude};
+  if(!anchor){anchor=here;return}
+  const moved=meters(here,anchor);
+  if(moved<8)return;
+  course=bearingOf((here.lon-anchor.lon)*Math.cos(here.lat*Math.PI/180),here.lat-anchor.lat);
+  if(c.heading!=null&&c.heading>=0&&speed>10&&angleGap(c.heading,course)<45)course=c.heading;
+  anchor=here;courseAt=Date.now();head=course;
+}
+/* Arabayı 30 m içindeki, gidiş yönüne uyan en yakın yola oturtur ve kamerayı yol boyunca çevirir */
 function snap(lon,lat){
-  const p=gl.project([lon,lat]),k=Math.cos(lat*Math.PI/180);let best=20,out=[lon,lat];
-  for(const f of gl.queryRenderedFeatures([[p.x-40,p.y-40],[p.x+40,p.y+40]])){
-    if(f.sourceLayer!=='transportation'||['path','rail','transit','ferry'].includes(f.properties.class))continue;
-    const g=f.geometry,lines_=g.type==='LineString'?[g.coordinates]:g.type==='MultiLineString'?g.coordinates:[];
-    for(const l of lines_)for(let i=1;i<l.length;i++){
-      const ax=(l[i-1][0]-lon)*k,ay=l[i-1][1]-lat,dx=(l[i][0]-lon)*k-ax,dy=l[i][1]-lat-ay;
-      const turn=Math.abs((Math.atan2(dx,dy)*180/Math.PI-head+540)%180-90);
-      if(speed>5&&turn<55)continue; /* gidiş yönüne uymayan yan sokağı atla */
-      const t=Math.max(0,Math.min(1,-(ax*dx+ay*dy)/(dx*dx+dy*dy||1))),x=ax+t*dx,y=ay+t*dy,m=Math.hypot(x,y)*111320;
-      if(m<best){best=m;out=[lon+x/k,lat+y]}
-    }
+  if(Date.now()-roadsAt>3000){roadsAt=Date.now();
+    roads=gl.querySourceFeatures('openmaptiles',{sourceLayer:'transportation'}).filter(f=>!['path','rail','transit','ferry'].includes(f.properties.class))
+      .flatMap(f=>f.geometry.type==='LineString'?[f.geometry.coordinates]:f.geometry.type==='MultiLineString'?f.geometry.coordinates:[]);}
+  const k=Math.cos(lat*Math.PI/180);let best=30,out=[lon,lat],road=null;
+  for(const l of roads)for(let i=1;i<l.length;i++){
+    const ax=(l[i-1][0]-lon)*k,ay=l[i-1][1]-lat,dx=(l[i][0]-lon)*k-ax,dy=l[i][1]-lat-ay;
+    const t=Math.max(0,Math.min(1,-(ax*dx+ay*dy)/(dx*dx+dy*dy||1))),x=ax+t*dx,y=ay+t*dy,m=Math.hypot(x,y)*111320;
+    if(m>=best)continue;
+    let dir=bearingOf(dx,dy);
+    if(course!=null){if(angleGap(dir,course)>90)dir=(dir+180)%360;if(angleGap(dir,course)>40)continue}
+    best=m;out=[lon+x/k,lat+y];road=dir;
   }
+  if(road!=null&&course!=null)head=road;
   return out;
 }
 setInterval(()=>{
@@ -655,7 +669,7 @@ setInterval(()=>{
   car.style.top=($('map').clientHeight*(d3?.8:.675))+'px';
   if(pos.timestamp===lastFix)return;
   const first=!lastFix;lastFix=pos.timestamp;const c=pos.coords;
-  if(c.heading!=null&&!isNaN(c.heading)&&speed>3)head=c.heading;
+  updateCourse(c);
   gl.easeTo({...cam(),center:snap(c.longitude,c.latitude),bearing:head+orbit,duration:first?0:1100,easing:t=>t});
 },300);
 $('map').append(viewBtn,bigBtn);credit.textContent='© OpenStreetMap, OpenFreeMap';
@@ -711,7 +725,7 @@ if(S.compassFix===undefined)S.compassFix='0';
 APP.push(['compassFix','Pusula düzeltmesi (derece, ör. 90 veya -90)']);
 const drawHud=()=>hud.innerHTML=`<i style="rotate:${-head}deg">▲</i>${['K','KD','D','GD','G','GB','B','KB'][Math.round(head/45)%8]}`;
 function onTurn(e){
-  if(document.hidden||speed>15||e.webkitCompassHeading==null||e.webkitCompassAccuracy<0)return;
+  if(document.hidden||speed>3||Date.now()-courseAt<60000||e.webkitCompassHeading==null||e.webkitCompassAccuracy<0)return;
   const target=e.webkitCompassHeading+(screen.orientation?.angle??window.orientation??0)+N(S.compassFix);
   const diff=((target-head)%360+540)%360-180,now=Date.now();
   if(Math.abs(diff)<1.5||now-turnAt<100)return; /* titremeyi süz */
@@ -725,8 +739,6 @@ async function startCompass(){
   if(!compassOn){compassOn=true;addEventListener('deviceorientation',onTurn)}
 }
 hud.onclick=startCompass;
-/* iPhone izni yalnızca dokunuşla ister: ilk dokunuşta sor */
-document.addEventListener('click',startCompass,{once:true,capture:true});
 const TYPES={kasis:['▲','Kasis'],isik:['🚦','Trafik ışığı'],radar:['📷','Radar'],park:['P','Ücretsiz park']};
 let poi=[],marks=[],at=null,busy=false,warned=new Set();
 const meters=(a,b)=>Math.hypot(a.lat-b.lat,(a.lon-b.lon)*Math.cos(a.lat*Math.PI/180))*111320;
@@ -743,9 +755,6 @@ async function loadPoi(me){
 }
 setInterval(()=>{
   if(!pos)return;const c=pos.coords,me={lat:c.latitude,lon:c.longitude};
-  /* iPhone yön vermezse hareketten hesapla */
-  if(prev&&speed>3&&(c.heading==null||isNaN(c.heading))&&meters(me,prev)>8)head=(Math.atan2((me.lon-prev.lon)*Math.cos(me.lat*Math.PI/180),me.lat-prev.lat)*180/Math.PI+360)%360;
-  if(!prev||meters(me,prev)>8)prev=me;
   drawHud();
   loadPoi(me);
   if(gl&&!marks.length)marks=poi.map(x=>new maplibregl.Marker({element:el('div',{className:'poi '+x.k,textContent:TYPES[x.k][0],title:TYPES[x.k][1]})}).setLngLat([x.lon,x.lat]).addTo(gl));
@@ -1161,6 +1170,23 @@ for(const ev of['touchend','touchcancel'])$('mapBtn').addEventListener(ev,()=>cl
 
 /* Eski sürümde kaydedilmiş Google anahtarı varsa telefondan silinir */
 if('gkey' in S){delete S.gkey;save()}
+
+/* ---------- Sade (CarPlay benzeri) ana ekran: büyük harita, az ve büyük düğme ---------- */
+const big=(text,fn,cls)=>el('button',{type:'button',textContent:text,onclick:fn,className:cls||''});
+const applyHome=()=>{document.body.classList.toggle('cp',S.simple!==false);menuBtn.textContent=S.simple!==false?'☰ Menü':'✓ Sade ekran';setTimeout(()=>gl?.resize(),60)};
+const menuBtn=big('',()=>{S.simple=S.simple===false;save();applyHome()});
+const dock=el('div',{className:'dock'},
+  big('🧭 Rota',()=>routeDialog()),
+  big('🗺️ Apple Haritalar',()=>openApp('maps://','https://maps.apple.com/')),
+  menuBtn);
+$('mic').after(dock);
+document.head.append(el('style',{textContent:`
+.dock{display:flex;flex-direction:column;gap:8px;flex:none}.dock button{min-height:64px;font-size:17px}
+body:not(.cp) .dock{flex-direction:row}body:not(.cp) .dock button{flex:1;font-size:13px}body:not(.cp) .dock button:not(:last-child){display:none}
+body.cp main{grid-template-columns:20fr 60fr 20fr}
+body.cp .top,body.cp section:last-child>.row,body.cp [data-music]{display:none}
+body.cp #map .mapZoom:not([aria-label]){display:none}`}));
+applyHome();
 
 loadRadios();startGPS();keepAwake();
 /* Çevrimdışı açılış için isteğe bağlı sw.js (yoksa sessizce geçilir) */
