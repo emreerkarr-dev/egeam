@@ -85,16 +85,7 @@ dialog::backdrop{background:#000c;backdrop-filter:blur(8px)}
 <section>
   <div class="row top"><button data-nav="home">Ev</button><button data-nav="work">İş</button><button id="places">Konumlar</button><button data-music="spotify">Spotify</button><button data-music="youtube">YouTube</button></div>
   <div class="card" id="map"><small id="mapNote">Konum bekleniyor</small><button id="mapBtn" aria-label="Apple Haritalar’da aç">Apple Haritalar’da aç</button></div>
-  <div class="card" id="player">
-    <div id="now">Radyo kapalı</div>
-    <div class="row">
-      <button id="prev" aria-label="Önceki"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
-      <button id="play" aria-label="Oynat veya duraklat"><svg viewBox="0 0 24 24"><path id="pi" d="M7 4v16l13-8z"/></svg></button>
-      <button id="next" aria-label="Sonraki"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5l11 7-11 7z"/></svg></button>
-    </div>
-    <input id="vol" type="range" min="0" max="1" step=".05" aria-label="Ses"><small id="volNote"></small>
-    <div class="row"><select id="station" aria-label="Radyo" style="min-width:0"></select><button id="find" style="flex:0 0 auto">İstasyon bul</button></div>
-  </div>
+  <div class="card" id="player"></div>
 </section>
 <section>
   <button id="mic" aria-label="Sesli komut"><i><svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 003-3V5a3 3 0 00-6 0v7a3 3 0 003 3zm6-3a6 6 0 01-12 0H4a8 8 0 007 7.9V23h2v-3.100A8 8 0 0020 12z"/></svg></i></button>
@@ -105,13 +96,12 @@ dialog::backdrop{background:#000c;backdrop-filter:blur(8px)}
 </main>
 <div id="toast" role="status"></div>
 <dialog id="dlg"></dialog>
-<audio id="audio" preload="none" playsinline></audio>
 
 <script>
 'use strict';
 /* ---------- Depolama ---------- */
 const DEF={home:'',work:'',map:'apple',places:'',plate:'',lastKm:'',nextKm:'',tire:'',phone:'',station:0,vol:1,park:null,fuel:[],
-radios:'TRT FM | https://radio-trtfm.live.trt.com.tr/master.m3u8\nTRT Radyo 1 | https://radio-trtradyo1.live.trt.com.tr/master.m3u8\nTRT Türkü | https://radio-trtturku.live.trt.com.tr/master.m3u8\nTRT Nağme | https://radio-trtnagme.live.trt.com.tr/master.m3u8'};
+x:0};
 let S={...DEF};
 try{Object.assign(S,JSON.parse(localStorage.getItem('egea')||'{}'))}catch(e){}
 const save=()=>{try{localStorage.setItem('egea',JSON.stringify(S))}catch(e){toast('Kayıt yapılamadı')}};
@@ -179,30 +169,7 @@ function openMap(dest,walk){
 function go(key){if(!S[key])return say((key==='home'?'Ev':'İş')+' adresi kayıtlı değil. Ayarlardan ekleyin');openMap(S[key])}
 function walk(){S.park?openMap(S.park.lat.toFixed(6)+','+S.park.lon.toFixed(6),true):say('Kayıtlı park yeri yok')}
 
-/* ---------- Radyo ---------- */
-const audio=$('audio');
-let radios=[];
-function loadRadios(){radios=lines(S.radios);S.station=Math.min(S.station,Math.max(radios.length-1,0));$('station').replaceChildren(...radios.map((r,i)=>new Option(r[0],i)));$('station').value=S.station}
-function play(){
-  const r=radios[S.station];if(!r)return say('Kayıtlı radyo yok');
-  if(audio.dataset.url!==r[1]){audio.src=r[1];audio.dataset.url=r[1]}
-  $('now').textContent=r[0]+' bağlanıyor';
-  clearTimeout(wait);wait=setTimeout(fail,12000);
-  audio.play().catch(e=>toast(e.name==='NotAllowedError'?'Oynat düğmesine dokunun':'Yayın açılamadı'));
-}
-/* Canlı yayında kaldığı yerden değil, güncel yayından devam etsin */
-function stop(){clearTimeout(wait);tried.clear();audio.pause();audio.removeAttribute('src');delete audio.dataset.url;audio.load();icon(false);$('now').textContent='Radyo kapalı'}
-function step(n){if(!radios.length)return;S.station=(S.station+n+radios.length)%radios.length;$('station').value=S.station;save();play()}
-function icon(on){$('pi').setAttribute('d',on?'M6 5h4v14H6zM14 5h4v14h-4z':'M7 4v16l13-8z')}
-audio.onplaying=()=>{clearTimeout(wait);tried.clear();icon(true);$('now').textContent=radios[S.station][0]+' canlı';
-  if('mediaSession'in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:radios[S.station][0],artist:'Egea Kokpit'})};
-audio.onpause=()=>icon(false);
-audio.onerror=()=>{if(audio.dataset.url)fail()};
-if('mediaSession'in navigator)for(const[a,f]of[['play',play],['pause',stop],['previoustrack',()=>step(-1)],['nexttrack',()=>step(1)]])navigator.mediaSession.setActionHandler(a,f);
-/* iOS ses seviyesini web uygulamasına bırakmaz */
-audio.volume=.5;
-if(audio.volume!==.5){$('vol').disabled=true;$('vol').hidden=true;$('volNote').textContent='Sesi araçtan veya telefon tuşlarından ayarlayın'}
-audio.volume=$('vol').value=S.vol;
+const stop=()=>{}; /* radyo kaldırıldı */
 
 /* ---------- Sesli komut ---------- */
 function command(text){
@@ -223,8 +190,9 @@ function command(text){
     S.fuel.unshift({at:Date.now(),tl:+m[0]});save();return say(m[0]+' liralık yakıt notu kaydedildi');
   }
   if(has('park'))return park();
-  if(has('durdur','sustur','kapat'))return stop();
-  if(has('radyo','oynat'))return play();
+  if(has('durdur','sustur','kapat'))return speechSynthesis.cancel();
+  if(has('benzin','akaryakıt','lpg','petrol'))return nearest('benzin');
+  if(has('otopark'))return nearest('otopark');
   if(has('bakım','durum'))return status();
   if(w.includes('ev')||w.includes('eve'))return go('home');
   if(w.includes('iş')||w.includes('işe'))return go('work');
@@ -240,11 +208,10 @@ function listen(){
   if(rec)return rec.abort();
   if(!SR)return fallback('Bu modda ses tanıma desteklenmiyor');
   if(window.speechSynthesis){speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(''))}
-  let resume=!audio.paused,done=false,text='',silence;audio.pause();
+  let done=false,text='',silence;
   const r=rec=new SR();r.lang='tr-TR';r.interimResults=true;r.continuous=false;
   const run=()=>{
     if(done||!text)return;done=true;clearTimeout(silence);r.abort();
-    if(/durdur|sustur|kapat|spotify|youtube|yutu/i.test(text))resume=false;
     command(text);toast('Anlaşılan: '+text+' — '+$('toast').textContent,4000);
   };
   r.onresult=e=>{
@@ -260,7 +227,7 @@ function listen(){
     if(['not-allowed','service-not-allowed','audio-capture'].includes(e.error))fallback('Mikrofon kullanılamıyor. İzinleri ve Siri/Dikte ayarını kontrol edin');
     else if(e.error!=='aborted')toast(e.error==='network'?'Ses tanıma için internet gerekli':'Sizi duyamadım')};
   const limit=setTimeout(()=>{run();r.abort()},6000);
-  r.onend=()=>{run();if(rec!==r)return;rec=null;$('mic').classList.remove('on');clearTimeout(limit);clearTimeout(silence);if(resume)setTimeout(play,done?1200:200)};
+  r.onend=()=>{run();if(rec!==r)return;rec=null;$('mic').classList.remove('on');clearTimeout(limit);clearTimeout(silence);};
   try{r.start();$('mic').classList.add('on')}catch(e){r.onend();fallback('Mikrofon başlatılamadı')}
 }
 
@@ -286,7 +253,7 @@ function fields(defs,data){
 const parked=()=>speed>10&&!sim?(say('Bunu araç dururken düzenleyin'),false):true;
 function fallback(msg){
   const i=el('input',{placeholder:'Komutu yazın'});
-  open(msg,el('div',{className:'row'},...['Eve git','Radyoyu aç','Durdur','Park et','Durum'].map(c=>btn(c,()=>{dlg.close();command(c)}))),
+  open(msg,el('div',{className:'row'},...['Eve git','En yakın benzin','En yakın otopark','Park et','Durum'].map(c=>btn(c,()=>{dlg.close();command(c)}))),
     el('label',{textContent:'Veya yazın (araç dururken)'},i),btn('Uygula',()=>{dlg.close();command(i.value)}));
 }
 function fuelDialog(){
@@ -301,21 +268,17 @@ function fuelDialog(){
       btn('Sil',()=>{S.fuel.splice(i,1);save();fuelDialog()}))));
 }
 const CAR=[['plate','Plaka'],['lastKm','Son bakım KM','num'],['nextKm','Sonraki bakım KM','num'],['tire','Lastik basıncı (kapı etiketindeki değer)'],['phone','Acil durum telefonu','tel']];
-const APP=[['home','Ev adresi veya enlem,boylam'],['work','İş adresi veya enlem,boylam'],['map','Harita uygulaması','map'],['places','Kayıtlı konumlar (her satır: Ad | adres)','area'],['radios','Radyolar (her satır: Ad | yayın URL’si, https)','area']];
+const APP=[['home','Ev adresi veya enlem,boylam'],['work','İş adresi veya enlem,boylam'],['map','Harita uygulaması','map'],['places','Kayıtlı konumlar (her satır: Ad | adres)','area']];
 function form(title,defs,...extra){
   if(!parked())return;
   const f=fields(defs,S);
-  open(title,...f.nodes,btn('Kaydet',()=>{const old=S.radios;Object.assign(S,f.values());save();refresh();drawCar();if(S.radios!==old){stop();loadRadios()}dlg.close();toast('Kaydedildi')}),...extra);
+  open(title,...f.nodes,btn('Kaydet',()=>{Object.assign(S,f.values());save();refresh();drawCar();dlg.close();toast('Kaydedildi')}),...extra);
 }
 
 /* ---------- Olaylar ---------- */
 document.querySelectorAll('[data-nav]').forEach(b=>b.onclick=()=>go(b.dataset.nav));
 $('places').onclick=()=>{const p=lines(S.places);open('Kayıtlı konumlar',...(p.length?p.map(([n,a])=>el('div',{className:'row'},btn(n,()=>{dlg.close();openMap(a)}))):[el('p',{textContent:'Henüz konum yok. Ayarlar’dan ekleyin.'})]))};
 $('park').onclick=park;$('walk').onclick=walk;$('mic').onclick=listen;
-$('play').onclick=()=>audio.paused?play():stop();
-$('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1);
-$('station').onchange=e=>{S.station=+e.target.value;save();play()};
-$('vol').oninput=e=>{audio.volume=S.vol=+e.target.value;save()};
 $('fuel').onclick=fuelDialog;
 $('info').onclick=()=>form('Araç ve bakım',CAR,...(S.phone?[btn('Acil numarayı ara',()=>location.href='tel:'+S.phone.replace(/[^\d+]/g,''))]:[]),btn('Durumu sesli oku',status));
 $('settings').onclick=()=>form('Ayarlar',[...APP,...CAR],btn('Test modunu aç/kapat',()=>{dlg.close();toggleSim()}));
@@ -516,49 +479,7 @@ function openApp(url,web){
 document.querySelectorAll('[data-music]').forEach(b=>b.onclick=()=>{stop();
   b.dataset.music==='spotify'?openApp('spotify://','https://open.spotify.com'):openApp('youtube://','https://www.youtube.com')});
 const listsBtn=btn('Listelerim',()=>open('Listelerim',el('div',{className:'row'},btn('Spotify',()=>musicMenu('spotify')),btn('YouTube',()=>musicMenu('youtube')))));
-listsBtn.style.cssText='flex:0 0 auto;font-size:13px;padding:0 6px';$('station').after(listsBtn);
 
-/* ---------- İstasyon bulma ve otomatik onarım (radio-browser.info) ---------- */
-var wait;const tried=new Set();
-const SERVERS=['https://de1.api.radio-browser.info','https://de2.api.radio-browser.info','https://fi1.api.radio-browser.info'];
-async function findStations(name){
-  const q=new URLSearchParams({countrycode:'TR',hidebroken:'true',order:'clickcount',reverse:'true',limit:40,name});
-  for(const base of SERVERS){
-    const stopper=new AbortController(),t=setTimeout(()=>stopper.abort(),6000);
-    try{const r=await fetch(base+'/json/stations/search?'+q,{signal:stopper.signal});
-      if(r.ok)return(await r.json()).filter(x=>x.url_resolved?.startsWith('https://'));
-    }catch(e){}finally{clearTimeout(t)}
-  }
-  throw new Error('sunucu');
-}
-const saveRadios=list=>{S.radios=list.map(r=>r[0]+' | '+r[1]).join('\n');save();loadRadios()};
-/* Yayın açılmazsa aynı isimli başka bir adres dener (en çok 3 kez) */
-let repairing=false;
-async function fail(){
-  clearTimeout(wait);const url=audio.dataset.url,r=radios[S.station];if(!url||!r||repairing||(audio.paused&&!audio.error))return;
-  repairing=true;tried.add(url);delete audio.dataset.url;audio.pause();icon(false);
-  let next;
-  if(tried.size<=3&&navigator.onLine){$('now').textContent=r[0]+': yedek adres aranıyor';
-    try{next=(await findStations(r[0])).find(x=>!tried.has(x.url_resolved))}catch(e){}}
-  repairing=false;
-  if(radios[S.station]?.[0]!==r[0]||audio.dataset.url)return; /* kullanıcı bu arada kanal değiştirdi */
-  if(!next){tried.clear();$('now').textContent=navigator.onLine?'Açılamadı, “İstasyon bul”a dokunun':'İnternet bağlantısı yok';return}
-  const list=lines(S.radios);list[S.station][1]=next.url_resolved;saveRadios(list);play();
-}
-function addStation(x){
-  const name=x.name.replace(/[|\n]/g,' ').trim(),list=lines(S.radios);
-  let i=list.findIndex(r=>r[0]===name);if(i<0)i=list.push([name,''])-1;
-  list[i][1]=x.url_resolved;S.station=i;stop();saveRadios(list);dlg.close();play();
-}
-function stationDialog(){
-  const input=el('input',{placeholder:'Kanal adı, ör. Kral'}),out=el('div');
-  const search=async()=>{out.textContent='Aranıyor';
-    try{const found=await findStations(input.value.trim());
-      out.replaceChildren(...(found.length?found.map(x=>{const b=btn(x.name.trim(),()=>addStation(x));b.style.cssText='display:block;width:100%;margin-bottom:8px';return b}):['Kanal bulunamadı']));
-    }catch(e){out.textContent='Listeye ulaşılamadı. İnterneti kontrol edip tekrar deneyin.'}};
-  open('İstasyon bul',el('label',{textContent:'Kanal ara'},input),btn('Ara',search),out);search();
-}
-$('find').onclick=stationDialog;
 
 /* ---------- Canlı konum haritası (OpenStreetMap karoları, kütüphanesiz) ---------- */
 const Z=16,SIZE=256*2**Z,tiles=new Map();
@@ -726,7 +647,7 @@ if(S.compassFix===undefined)S.compassFix='0';
 APP.push(['compassFix','Pusula düzeltmesi (derece, ör. 90 veya -90)']);
 const drawHud=()=>hud.innerHTML=`<i style="rotate:${-head}deg">▲</i>${['K','KD','D','GD','G','GB','B','KB'][Math.round(head/45)%8]}`;
 function onTurn(e){
-  if(document.hidden||speed>3||Date.now()-courseAt<60000||e.webkitCompassHeading==null||e.webkitCompassAccuracy<0)return;
+  if(document.hidden||speed>3||Date.now()-courseAt<10000||e.webkitCompassHeading==null||e.webkitCompassAccuracy<0)return;
   const target=e.webkitCompassHeading+(screen.orientation?.angle??window.orientation??0)+N(S.compassFix);
   const diff=((target-head)%360+540)%360-180,now=Date.now();
   if(Math.abs(diff)<1.5||now-turnAt<100)return; /* titremeyi süz */
@@ -1226,7 +1147,30 @@ body{background:radial-gradient(120% 60% at 50% 0,#141c2b,#05070b 70%);backgroun
  dialog{width:100vw;max-width:100vw;margin:auto 0 0;border-radius:28px 28px 0 0;max-height:88dvh;padding-bottom:max(14px,env(safe-area-inset-bottom))}
 }`}));
 
-loadRadios();startGPS();keepAwake();
+/* ---------- Sürüş kısayolları: tek dokunuşla rota ve canlı yol bilgisi ---------- */
+async function nearest(kind){
+  if(!pos)return say('Konum bekleniyor');
+  toast('Yakındaki yerler aranıyor');
+  try{const f=(await geocode(kind))[0];if(!f)return say('Yakında bulunamadı');
+    await startRoute(f,true);if(route)say(`${f.display_name}, ${(f.m/1000).toFixed(1)} kilometre`);else say('Rota alınamadı');
+  }catch(e){say('Arama yapılamadı')}
+}
+async function quickGo(key){
+  if(!S[key])return go(key);
+  try{const f=pos&&(await geocode(S[key]))[0];if(f){await startRoute(f);if(route)return}}catch(e){}
+  go(key); /* bulunamazsa harita uygulamasında aç */
+}
+const info=el('div',{className:'tripLine'});
+$('player').append(el('div',{className:'quick'},...[['Ev',()=>quickGo('home')],['İş',()=>quickGo('work')],['Benzin / LPG',()=>nearest('benzin')],['Otopark',()=>nearest('otopark')],['Müzik',()=>listsBtn.click()],['Konumlar',()=>$('places').click()]].map(([t,f])=>btn(t,f))),info);
+setInterval(()=>{
+  const left=Math.max(0,Math.round(N(S.range)-S.sinceFull));
+  info.textContent=`Yol ${trip.km.toFixed(1)} km · ${Math.round(trip.sec/60)} dk · Depo tahmini ${left} km`;
+},1000);
+/* Telefon pusulası: her açılışta ilk dokunuşta bir kez etkinleşir */
+document.addEventListener('click',()=>startCompass(),{once:true,capture:true});
+document.head.append(el('style',{textContent:`.quick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.quick button{min-height:66px;padding:0 4px;font-size:15px}.tripLine{color:var(--v);font-size:13px;padding-top:4px}`}));
+
+startGPS();keepAwake();
 /* Çevrimdışı açılış için isteğe bağlı sw.js (yoksa sessizce geçilir) */
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
