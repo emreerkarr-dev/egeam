@@ -650,7 +650,7 @@ function updateCourse(c){
 function snap(lon,lat){
   if(Date.now()-roadsAt>3000){roadsAt=Date.now();
     roads=gl.querySourceFeatures('openmaptiles',{sourceLayer:'transportation'}).filter(f=>!['path','rail','transit','ferry'].includes(f.properties.class))
-      .flatMap(f=>f.geometry.type==='LineString'?[f.geometry.coordinates]:f.geometry.type==='MultiLineString'?f.geometry.coordinates:[]);}
+      .flatMap(f=>(f.geometry.type==='LineString'?[f.geometry.coordinates]:f.geometry.type==='MultiLineString'?f.geometry.coordinates:[]).map(l=>Object.assign(l,{one:f.properties.oneway})));}
   const k=Math.cos(lat*Math.PI/180);let best=30,out=[lon,lat],road=null;
   for(const l of roads)for(let i=1;i<l.length;i++){
     const ax=(l[i-1][0]-lon)*k,ay=l[i-1][1]-lat,dx=(l[i][0]-lon)*k-ax,dy=l[i][1]-lat-ay;
@@ -658,7 +658,8 @@ function snap(lon,lat){
     if(m>=best)continue;
     let dir=bearingOf(dx,dy);
     if(course!=null){if(angleGap(dir,course)>90)dir=(dir+180)%360;if(angleGap(dir,course)>40)continue}
-    best=m;out=[lon+x/k,lat+y];road=dir;
+    best=m;road=dir;const side=l.one||course==null?0:2/111320,h=dir*Math.PI/180;
+    out=[lon+(x+side*Math.cos(h))/k,lat+y-side*Math.sin(h)];
   }
   if(road!=null&&course!=null)head=road;
   return out;
@@ -826,8 +827,8 @@ function roadLayers(night){
   const roads=['motorway','trunk','primary','secondary','tertiary','minor','service'],main=roads.slice(0,5);
   const line=(id,classes,color,w,extra={},cap='round')=>({id,type:'line',source:'openmaptiles','source-layer':'transportation',minzoom:14,
     filter:['all',['in',['get','class'],['literal',classes]],['!=',['get','brunnel'],'tunnel']],layout:{'line-cap':cap,'line-join':'round'},paint:{'line-color':color,'line-width':w,...extra}});
-  return[line('walk',roads,night?'#4b4f55':'#b9b3a7',width(1,44)),line('kerb',roads,night?'#8b9097':'#f2efe6',width(1,8)),
-    line('asphalt',roads,night?'#23262c':'#4a4e55',width(1,0)),line('mid-main',main,'#f2b91f',fixed(3),{},'butt'),
+  return[line('walk',roads,night?'#1c222d':'#d3d5d0',width(1,44)),line('kerb',roads,night?'#4d5b73':'#ffffff',width(1,8)),
+    line('asphalt',roads,night?'#262d3a':'#59616f',width(1,0)),line('mid-main',main,'#f3c15b',fixed(3),{},'butt'),
     line('edge',main,'#e8e8e0',fixed(2),{'line-gap-width':width(1,-14)},'butt'),line('mid-side',['minor'],'#e8e8e0',fixed(2),{'line-dasharray':[10,12]},'butt')];
 }
 /* ---------- Gerçekçi harita: asfalt, kaldırım, şerit çizgisi, gökyüzü, gölgeli binalar ---------- */
@@ -836,13 +837,13 @@ function realistic(m){
   /* uzak ufukta çizilmeyen alan siyah kalmasın */
   host.style.background=night?'linear-gradient(#050a18,#26324d 24%,#18211c 42%)':'linear-gradient(#6fb4ef,#dceefb 24%,#cfd6bd 42%)';
   set(()=>m.setMaxPitch(80));
-  set(()=>{for(const l of m.getStyle().layers)if(l.type==='background')m.setPaintProperty(l.id,'background-color',night?'#18211c':'#cfd6bd')});
+  set(()=>{for(const l of m.getStyle().layers)if(l.type==='background')m.setPaintProperty(l.id,'background-color',night?'#0c1119':'#e4e8e1')});
   for(const l of roadLayers(night))set(()=>m.addLayer(l,m.getLayer('building-3d')?'building-3d':undefined));
-  set(()=>{const pal=night?['#3a4250','#454052','#35454a','#4a4644','#3d4a63']:['#e8d5bd','#d9a58c','#c9d3dc','#efe6d2','#b9c4ae'];
+  set(()=>{const pal=night?['#263044','#2b2f45','#22343f','#31323d','#24304d']:['#e9e4dc','#d6cfc5','#cbd5e0','#f1ede6','#c3bfb9'];
     m.setPaintProperty('building-3d','fill-extrusion-color',['match',['%',['to-number',['id'],0],5],0,pal[0],1,pal[1],2,pal[2],3,pal[3],pal[4]]);
     m.setPaintProperty('building-3d','fill-extrusion-vertical-gradient',true);m.setPaintProperty('building-3d','fill-extrusion-opacity',.75); /* yolu kapatmasın diye yarı saydam */
     /* çatı kenarı: bina üstünde ince, farklı renkli bir kapak */
-    m.addLayer({id:'roof',type:'fill-extrusion',source:'openmaptiles','source-layer':'building',minzoom:15,paint:{'fill-extrusion-opacity':.6,'fill-extrusion-color':night?'#232833':'#8d6f63',
+    m.addLayer({id:'roof',type:'fill-extrusion',source:'openmaptiles','source-layer':'building',minzoom:15,paint:{'fill-extrusion-opacity':.6,'fill-extrusion-color':night?'#3a4866':'#aaa49c',
       'fill-extrusion-base':['coalesce',['get','render_height'],6],'fill-extrusion-height':['+',['coalesce',['get','render_height'],6],.7]}})});
   set(()=>facades(m,night));
   set(()=>m.setLight({anchor:'map',position:[1.4,210,40],intensity:.45}));
@@ -1067,7 +1068,7 @@ document.head.append(el('style',{textContent:`
 
 /* ---------- Cepheler: pencereli üst katlar, kapılı zemin kat (temsili) ---------- */
 function facades(m,night){
-  const pal=['#e8d5bd','#d9a58c','#c9d3dc','#efe6d2','#b9c4ae'];
+  const pal=['#e9e4dc','#d6cfc5','#cbd5e0','#f1ede6','#c3bfb9'];
   const tile=(wall,door)=>{const c=el('canvas',{width:64,height:64}),g=c.getContext('2d'),box=(col,x,y,w,h)=>{g.fillStyle=col;g.fillRect(x,y,w,h)};
     box(wall,0,0,64,64);
     if(night)box('#0009',0,0,64,64);
@@ -1173,7 +1174,8 @@ if('gkey' in S){delete S.gkey;save()}
 
 /* ---------- Sade (CarPlay benzeri) ana ekran: büyük harita, az ve büyük düğme ---------- */
 const big=(text,fn,cls)=>el('button',{type:'button',textContent:text,onclick:fn,className:cls||''});
-const applyHome=()=>{document.body.classList.toggle('cp',S.simple!==false);menuBtn.textContent=S.simple!==false?'☰ Menü':'✓ Sade ekran';setTimeout(()=>gl?.resize(),60)};
+const ico=(d,t)=>`<svg class="ic" viewBox="0 0 24 24"><path d="${d}"/></svg>${t}`;
+const applyHome=()=>{document.body.classList.toggle('cp',S.simple!==false);menuBtn.innerHTML=S.simple!==false?ico('M4 7h16M4 12h16M4 17h16','Menü'):ico('M5 13l4 4L19 7','Bitti');setTimeout(()=>gl?.resize(),60)};
 const menuBtn=big('',()=>{S.simple=S.simple===false;save();applyHome()});
 const dock=el('div',{className:'dock'},
   big('🧭 Rota',()=>routeDialog()),
@@ -1187,6 +1189,42 @@ body.cp main{grid-template-columns:20fr 60fr 20fr}
 body.cp .top,body.cp section:last-child>.row,body.cp [data-music]{display:none}
 body.cp #map .mapZoom:not([aria-label]){display:none}`}));
 applyHome();
+dock.children[0].innerHTML=ico('M5 20V9a4 4 0 014-4h8M13 1l4 4-4 4','Rota');
+dock.children[1].innerHTML=ico('M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15','Harita');
+
+/* ---------- Premium görünüm ve dikey düzen ---------- */
+document.querySelector('main').id='app';
+$('clock').parentNode.classList.add('clockCard');warn.classList.add('warnBtn');$('park').parentNode.classList.add('sosRow');
+document.querySelectorAll('section:last-child>.row').forEach((r,i)=>r.classList.add('m'+(i+1)));
+document.head.append(el('style',{textContent:`
+:root{--k:#10141c;--c:#ffffff14;--v:#7fd7ff;--t:#ff8a3d}
+body{background:radial-gradient(120% 60% at 50% 0,#141c2b,#05070b 70%);background-attachment:fixed}
+.card,button,select{background:linear-gradient(160deg,#1a2130,#0e121a);border:1px solid var(--c);box-shadow:inset 0 1px 0 #ffffff12,0 10px 24px #0007}
+.card{border-radius:26px}button,select{border-radius:22px;letter-spacing:.2px}
+#play{background:linear-gradient(160deg,#c4ecff,#5cc4f5);box-shadow:0 8px 28px #5cc4f566}
+#mic i{background:radial-gradient(circle at 35% 30%,#ffc08a,#ff7a1f);box-shadow:0 0 0 7px #ff8a3d26,0 12px 34px #ff7a1f66}
+#map{border-color:#7fd7ff33;box-shadow:0 18px 40px #000a}
+@media(orientation:portrait){
+ #app{grid-template-columns:repeat(10,minmax(0,1fr));grid-template-rows:auto auto auto minmax(190px,1fr) auto auto auto auto auto;gap:8px;height:100dvh;min-height:0;overflow:auto}
+ #app section,#app .sosRow,#app .dock{display:contents}
+ #app .clockCard{grid-area:1/1/2/9;display:grid;grid-template-columns:auto 1fr;column-gap:14px;align-items:center;text-align:left;padding:8px 18px}
+ .clockCard .clogo{display:none!important}#app #clock{grid-row:1/3;font-size:44px;font-weight:200}#app #date{grid-column:2}#app #wx{grid-column:2}
+ #app #sos{grid-area:1/9/2/11;min-width:0;padding:0}
+ #app .nav{grid-area:2/1/3/11}#app .warnBtn{grid-area:3/1/4/11;background:#ff8a3d1f;color:#ffb37a;border-color:#ff8a3d55;min-height:64px}
+ #app .warnBtn[hidden]{display:none}
+ #app #map{grid-area:4/1/5/11;min-height:0}
+ #app #speedBox{grid-area:4/1/5/5;align-self:end;justify-self:start;z-index:4;width:118px;height:118px;min-height:0;margin:10px;padding:6px;border-radius:50%;background:#090d14d9;backdrop-filter:blur(14px)}
+ #app #gauge{min-height:0}#app #speed{font-size:46px;font-weight:300}#app #gps,#app #wake{display:none}
+ #app #player{grid-area:6/1/7/11}#app #now,#app #gps+small{display:block}#app #volNote{display:none}
+ #app #park{grid-area:9/1/10/3}#app .dock>:nth-child(1){grid-area:9/3/10/5}#app #mic{grid-area:9/5/10/7;min-height:76px;background:none;border:0;box-shadow:none;padding:0}
+ #app .dock>:nth-child(2){grid-area:9/7/10/9}#app .dock>:nth-child(3){grid-area:9/9/10/11}
+ #app #park,#app .dock>button{display:block;min-width:0;min-height:76px;padding:4px 0;font-size:12px;flex:none}
+ #app #mic i{height:72px;width:72px}
+ body:not(.cp) #app #player{display:none}
+ body:not(.cp) #app .top{grid-area:5/1/6/11;display:flex}body:not(.cp) #app .m1{grid-area:6/1/7/11}body:not(.cp) #app .m2{grid-area:7/1/8/11}body:not(.cp) #app .m3{grid-area:8/1/9/11}
+ body.cp #app .top,body.cp #app .m1,body.cp #app .m2,body.cp #app .m3{display:none}
+ dialog{width:100vw;max-width:100vw;margin:auto 0 0;border-radius:28px 28px 0 0;max-height:88dvh;padding-bottom:max(14px,env(safe-area-inset-bottom))}
+}`}));
 
 loadRadios();startGPS();keepAwake();
 /* Çevrimdışı açılış için isteğe bağlı sw.js (yoksa sessizce geçilir) */
